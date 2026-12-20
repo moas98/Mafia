@@ -2,14 +2,18 @@
 
 ## What changed
 
-- The browser now connects to the dedicated WebSocket path `/ws`.
-- The Node server explicitly accepts WebSocket upgrades only at `/ws`.
-- A `GET /health` endpoint reports server and WebSocket availability.
-- Static JavaScript and HTML responses use `no-store` caching to prevent stale WebSocket URLs.
+- The browser connects to the dedicated WebSocket path `/ws`.
+- A Cloudflare Durable Object accepts and tracks WebSocket connections.
+- The same deployment serves static assets and the `/health` endpoint.
+- The Workers deployment uses the account's Free plan.
 
 ## Deployment
 
-The hosting reverse proxy must forward WebSocket upgrades for `/ws` to the Node process and support WebSocket connections. The Node process uses `PORT` from the environment and listens on all interfaces.
+Deploy with:
+
+```bash
+npx wrangler deploy
+```
 
 After deployment, verify:
 
