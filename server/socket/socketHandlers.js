@@ -164,7 +164,7 @@ class SocketHandlers {
     });
 
     // Keepalive ping every 30 seconds
-    setInterval(() => {
+    this.keepaliveTimer = setInterval(() => {
       this.wss.clients.forEach((ws) => {
         if (!ws.isAlive) {
           return ws.terminate();
@@ -173,6 +173,7 @@ class SocketHandlers {
         ws.ping();
       });
     }, 30000);
+    this.keepaliveTimer.unref();
   }
 
   /**

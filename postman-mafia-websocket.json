@@ -1,0 +1,51 @@
+{
+  "info": {
+    "name": "Mafia WebSocket API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "https://mafia.mohammedalsaigh.dev" }
+  ],
+  "item": [
+    {
+      "name": "Health - Success",
+      "request": { "method": "GET", "url": "{{baseUrl}}/health" },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Returns 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('Health payload is valid', function () {",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.status).to.eql('ok');",
+              "  pm.expect(body.websocketPath).to.eql('/ws');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Missing WebSocket Path - 404",
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Connection", "value": "Upgrade" },
+          { "key": "Upgrade", "value": "websocket" }
+        ],
+        "url": "{{baseUrl}}/not-a-websocket"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Rejects unknown WebSocket path', function () { pm.expect(pm.response.code).to.be.oneOf([404, 400]); });"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

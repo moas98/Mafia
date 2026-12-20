@@ -21,7 +21,7 @@ class SocketClient {
             // Determine WebSocket URL
             const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
             const host = window.location.host;
-            const wsUrl = `${protocol}//${host}`;
+            const wsUrl = `${protocol}//${host}/ws`;
 
             console.log(`🔌 Connecting to WebSocket: ${wsUrl}`);
             
