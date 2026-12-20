@@ -1,0 +1,21 @@
+name = "mafia"
+main = "src/index.js"
+compatibility_date = "2026-12-20"
+
+[observability]
+enabled = true
+
+[[containers]]
+class_name = "MafiaContainer"
+scheduling_policy = "durable_object"
+
+[containers.images.base]
+dockerfile = "./Dockerfile"
+
+[[durable_objects.bindings]]
+name = "MAFIA_CONTAINER"
+class_name = "MafiaContainer"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["MafiaContainer"]
