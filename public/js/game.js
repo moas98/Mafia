@@ -6,6 +6,7 @@ class GameState {
         this.roomCode = null;
         this.playerName = null;
         this.playerId = null;
+        this.rejoinToken = null; // private; proves who we are after a dropped connection
         this.role = null;
         this.roleImage = null;
         this.phase = 'lobby';
@@ -50,9 +51,14 @@ class GameState {
      * @param {number} [nightNumber] - current night (1, 2, 3...); Night 2 = no actions
      */
     updatePhase(phase, timeRemaining, nightNumber) {
+        const phaseChanged = this.phase !== phase;
         this.phase = phase;
         this.timeRemaining = timeRemaining;
         if (nightNumber !== undefined && nightNumber !== null) this.nightNumber = nightNumber;
+        // The server sends this every second as a timer tick: keep selections and submitted flags
+        if (!phaseChanged) return;
+        this.mafiaKillVotes = [];
+        this.voteBreakdown = [];
         this.selectedTarget = null;
         this.selectedVoteTarget = null;
         

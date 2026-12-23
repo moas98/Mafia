@@ -4,6 +4,113 @@
 class UIManager {
     constructor() {
         this.currentScreen = 'landing';
+        this.unreadChat = 0;
+        this.renderedPlayers = new Map(); // id -> { isAlive, votes } from the last card render
+        this.phaseDuration = 0;
+    }
+
+    /**
+     * Short non-blocking notice (alert() would freeze the game)
+     */
+    toast(message, type = 'info', duration = 3500) {
+        const container = document.getElementById('toasts');
+        if (!container) return;
+        const el = document.createElement('div');
+        el.className = `toast ${type}`;
+        el.textContent = message;
+        container.appendChild(el);
+        setTimeout(() => {
+            el.classList.add('leaving');
+            setTimeout(() => el.remove(), 300);
+        }, duration);
+    }
+
+    /**
+     * Stable colour per player name
+     */
+    playerHue(name) {
+        let hash = 0;
+        for (const ch of String(name || '')) hash = (hash * 31 + ch.codePointAt(0)) % 360;
+        return hash;
+    }
+
+    roleName(role) {
+        return { mafia: 'Mafia', detective: 'Officer', doctor: 'Doctor', citizen: 'Citizen' }[role] || '';
+    }
+
+    /**
+     * Only the host can send everyone back to the lobby
+     */
+    updateEndActions(isHost) {
+        document.getElementById('play-again-btn')?.classList.toggle('hidden', !isHost);
+        document.getElementById('end-waiting')?.classList.toggle('hidden', isHost);
+    }
+
+    /**
+     * Close the public chat box when the room's rules do not allow talking
+     */
+    updateChatAccess() {
+        const input = document.getElementById('public-chat-input');
+        const send = document.getElementById('public-send-btn');
+        if (!input) return;
+        const { nightChat, deadChat } = roomSettings.current;
+        let blocked = '';
+        if (!gameState.isAlive() && !deadChat) blocked = 'Eliminated players cannot chat';
+        else if (gameState.phase === 'night' && !nightChat) blocked = 'Chat opens in the morning';
+        input.disabled = !!blocked;
+        if (send) send.disabled = !!blocked;
+        input.placeholder = blocked || 'Message everyone';
+    }
+
+    createAvatar(name) {
+        const el = document.createElement('span');
+        el.className = 'avatar';
+        el.setAttribute('aria-hidden', 'true');
+        el.style.setProperty('--hue', this.playerHue(name));
+        el.textContent = ([...String(name || '?').trim()][0] || '?').toUpperCase();
+        return el;
+    }
+
+    /**
+     * Phones: switch between the table and the chat
+     */
+    setGameView(view) {
+        const main = document.getElementById('game-main');
+        if (main) main.dataset.view = view;
+        document.querySelectorAll('.nav-btn').forEach(btn => {
+            btn.classList.toggle('active', btn.dataset.viewTarget === view);
+        });
+        if (view === 'chat') {
+            this.setUnread(0);
+            const messages = document.querySelector('.chat-window.active .messages');
+            if (messages) messages.scrollTop = messages.scrollHeight;
+        }
+    }
+
+    setUnread(count) {
+        this.unreadChat = count;
+        const badge = document.getElementById('chat-badge');
+        if (!badge) return;
+        badge.textContent = count > 9 ? '9+' : count;
+        badge.classList.toggle('hidden', count === 0);
+    }
+
+    /**
+     * Clear everything left over from a previous game
+     */
+    resetGameView() {
+        this.renderedPlayers.clear();
+        this.setGameView('table');
+        this.setUnread(0);
+        document.body.dataset.phase = 'lobby';
+        ['public-messages', 'mafia-messages', 'moderator-messages', 'players-grid',
+            'create-room-status', 'room-status-display'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.innerHTML = '';
+        });
+        this.toggleMafiaChat(false);
+        this.hideRoleCard();
+        document.getElementById('vote-dialog-modal')?.classList.add('hidden');
     }
 
     /**
@@ -18,7 +125,9 @@ class UIManager {
         const targetScreen = document.getElementById(`${screenName}-screen`);
         if (targetScreen) {
             targetScreen.classList.add('active');
+            if (this.currentScreen !== screenName) window.scrollTo(0, 0);
             this.currentScreen = screenName;
+            document.body.dataset.screen = screenName;
             console.log('✅ Screen switched to:', screenName);
         } else {
             console.error('❌ Screen not found:', `${screenName}-screen`);
@@ -63,34 +172,47 @@ class UIManager {
 
         console.log('🔄 Updating players list with', players.length, 'players');
         
+        const previousIds = new Set([...list.children].map(li => li.dataset.playerId));
         list.innerHTML = '';
-        
+
+        const roomCount = document.getElementById('room-online-count');
+        if (roomCount) roomCount.textContent = players.filter(p => !p.disconnected).length;
+        roomSettings.sync({ isHost: isCreator, playerCount: players.length });
+        const waiting = document.getElementById('waiting-message');
+        if (waiting) {
+            const missing = 3 - players.length;
+            waiting.textContent = missing > 0
+                ? `${missing} more ${missing === 1 ? 'player' : 'players'} needed to start`
+                : (isCreator ? 'Ready when you are' : 'Waiting for the host to start');
+        }
+
         if (players.length === 0) {
             const emptyMsg = document.createElement('li');
-            emptyMsg.textContent = 'No players yet...';
-            emptyMsg.style.color = 'rgba(255, 255, 255, 0.5)';
-            emptyMsg.style.fontStyle = 'italic';
+            emptyMsg.className = 'empty-note';
+            emptyMsg.textContent = 'No players yet';
             list.appendChild(emptyMsg);
         } else {
             const currentPlayerId = gameState.playerId;
             players.forEach((player, index) => {
                 const li = document.createElement('li');
                 li.className = 'player-list-item';
-                li.style.display = 'flex';
-                li.style.alignItems = 'center';
-                li.style.justifyContent = 'space-between';
-                li.style.gap = '10px';
-                li.style.marginBottom = '6px';
+                li.dataset.playerId = player.id || '';
+                if (!previousIds.has(li.dataset.playerId)) li.classList.add('is-new');
+                if (player.disconnected) li.classList.add('disconnected');
                 const nameSpan = document.createElement('span');
+                nameSpan.className = 'player-list-name';
                 nameSpan.textContent = player.name || `Player ${index + 1}`;
-                if (player.isAlive === false) {
-                    nameSpan.style.opacity = '0.5';
-                    nameSpan.textContent += ' (Dead)';
-                } else if (player.disconnected) {
-                    nameSpan.style.opacity = '0.7';
-                    nameSpan.textContent += ' (Disconnected)';
+                li.append(this.createAvatar(player.name), nameSpan);
+                const tags = [];
+                if (index === 0) tags.push('Host');
+                if (player.id === currentPlayerId) tags.push('You');
+                if (player.disconnected) tags.push('Offline');
+                if (tags.length) {
+                    const tag = document.createElement('span');
+                    tag.className = 'player-list-tag';
+                    tag.textContent = tags.join(', ');
+                    li.appendChild(tag);
                 }
-                li.appendChild(nameSpan);
                 if (isCreator && player.id !== currentPlayerId) {
                     const kickBtn = document.createElement('button');
                     kickBtn.type = 'button';
@@ -149,13 +271,34 @@ class UIManager {
         const canAct = gameState.canPerformAction();
         const isCurrentPlayer = (playerId) => playerId === currentPlayerId;
         
-        players.forEach(player => {
+        players.forEach((player, index) => {
             const isOfficer = gameState.role === 'detective';
             const hasBeenInvestigated = isOfficer && gameState.investigationResults && player.id in gameState.investigationResults;
             const invClass = !hasBeenInvestigated ? '' : (gameState.investigationResults[player.id] === true ? 'investigated-mafia' : 'investigated-clean');
             const card = document.createElement('div');
             card.className = `player-card ${!player.isAlive ? 'dead' : ''} ${player.disconnected ? 'disconnected' : ''} ${invClass}`.trim();
             card.dataset.playerId = player.id || '';
+            const isMe = isCurrentPlayer(player.id);
+            const before = this.renderedPlayers.get(player.id);
+            if (isMe) card.classList.add('is-me');
+            if (!before) {
+                card.classList.add('is-entering');
+                card.style.setProperty('--i', index);
+            } else if (before.isAlive && !player.isAlive) {
+                card.classList.add('just-died');
+            }
+            if (isDay && gameState.selectedTarget && gameState.selectedTarget === player.id) card.classList.add('selected');
+
+            // Your own card shows your role art; everyone else gets an initial
+            if (isMe && gameState.roleImage) {
+                const icon = document.createElement('img');
+                icon.className = 'role-icon';
+                icon.src = gameState.roleImage;
+                icon.alt = `Your role: ${gameState.role}`;
+                card.appendChild(icon);
+            } else {
+                card.appendChild(this.createAvatar(player.name));
+            }
 
             const name = document.createElement('div');
             name.className = 'player-name';
@@ -163,28 +306,26 @@ class UIManager {
 
             const status = document.createElement('div');
             status.className = 'player-status';
-            status.textContent = player.disconnected ? 'Disconnected' : (player.isAlive ? 'Alive' : 'Dead');
+            const notes = [];
+            if (isMe) notes.push('You');
+            if (gameState.role === 'mafia' && (gameState.mafiaTeammateIds || []).includes(player.id)) notes.push('Mafia');
+            if (hasBeenInvestigated) notes.push(gameState.investigationResults[player.id] ? 'Mafia' : 'Not mafia');
+            if (!player.isAlive) notes.push(player.role ? `Eliminated, ${this.roleName(player.role)}` : 'Eliminated');
+            else if (player.disconnected) notes.push('Offline');
+            status.textContent = notes.join(', ') || 'Alive';
 
             card.appendChild(name);
             card.appendChild(status);
 
-            // Show vote count during day phase (show number for every player)
-            if (isDay) {
+            // Show vote count during day phase once someone has votes
+            if (isDay && player.votes > 0) {
                 const voteCount = document.createElement('div');
                 voteCount.className = 'vote-count';
+                if (before && before.votes !== player.votes) voteCount.classList.add('bump');
                 const v = player.votes || 0;
                 voteCount.textContent = v;
                 voteCount.title = v === 1 ? '1 vote' : `${v} votes`;
                 card.appendChild(voteCount);
-            }
-
-            // Show role icon if it's the current player
-            if (player.id === currentPlayerId && gameState.roleImage) {
-                const icon = document.createElement('img');
-                icon.className = 'role-icon';
-                icon.src = gameState.roleImage;
-                icon.alt = gameState.role;
-                card.appendChild(icon);
             }
 
             // Add action buttons during night phase (mafia: no Kill button on teammates)
@@ -194,7 +335,7 @@ class UIManager {
                 if (actionBtn) {
                     card.appendChild(actionBtn);
                 }
-            } else if (isNight && canAct && gameState.role === 'doctor' && isCurrentPlayer(player.id)) {
+            } else if (isNight && canAct && gameState.role === 'doctor' && isCurrentPlayer(player.id) && player.isAlive && roomSettings.current.doctorSelf) {
                 // Doctor can protect themselves
                 const actionBtn = this.createActionButton(player.id, 'doctor');
                 if (actionBtn) {
@@ -210,6 +351,7 @@ class UIManager {
 
             grid.appendChild(card);
         });
+        this.renderedPlayers = new Map(players.map(p => [p.id, { isAlive: p.isAlive, votes: p.votes || 0 }]));
     }
 
     /**
@@ -265,15 +407,27 @@ class UIManager {
         btn.addEventListener('click', (e) => {
             e.stopPropagation();
             if (gameState.phase !== 'day' || !gameState.canPerformAction()) return;
-            gameState.selectedTarget = targetId;
-            document.querySelectorAll('#vote-targets .target-btn').forEach(b => {
-                b.classList.toggle('selected', (b.dataset.targetId || '') === targetId);
-            });
-            const submitBtn = document.getElementById('submit-vote-btn');
-            if (submitBtn) submitBtn.focus();
+            this.selectVoteTarget(targetId);
+            document.getElementById('submit-vote-btn')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
         });
         
         return btn;
+    }
+
+    /**
+     * Show the current day-vote choice everywhere it appears (null = skip)
+     */
+    selectVoteTarget(targetId) {
+        gameState.selectedTarget = targetId || null;
+        document.querySelectorAll('#vote-targets .target-btn').forEach(b => {
+            b.classList.toggle('selected', (b.dataset.targetId || '') === (targetId || ''));
+        });
+        document.querySelectorAll('#players-grid .player-card').forEach(card => {
+            card.classList.toggle('selected', !!targetId && card.dataset.playerId === targetId);
+        });
+        const submitBtn = document.getElementById('submit-vote-btn');
+        const target = gameState.players.find(p => p.id === targetId);
+        if (submitBtn) submitBtn.textContent = target ? `Vote out ${target.name}` : 'Skip vote';
     }
 
     /**
@@ -338,15 +492,28 @@ class UIManager {
 
         if (phaseText) {
             if (phase === 'night' && nightNumber) {
-                phaseText.textContent = `NIGHT ${nightNumber}`;
+                phaseText.textContent = `Night ${nightNumber}`;
             } else {
-                phaseText.textContent = phase.toUpperCase();
+                phaseText.textContent = phase === 'night' ? 'Night' : 'Day';
             }
         }
 
-        if (indicator) {
-            indicator.className = `phase-indicator ${phase}`;
+        if (document.body.dataset.phase !== phase) {
+            document.body.dataset.phase = phase;
+            this.phaseDuration = 0;
+            if (indicator) {
+                indicator.className = `phase-indicator ${phase}`;
+                void indicator.offsetWidth; // restart the icon animation
+                indicator.classList.add('phase-change');
+            }
+            const icon = document.getElementById('phase-icon');
+            if (icon) icon.textContent = phase === 'day' ? 'wb_sunny' : 'nights_stay';
         }
+
+        this.phaseDuration = Math.max(this.phaseDuration, timeRemaining);
+        const bar = document.getElementById('timer-bar');
+        if (bar) bar.style.transform = `scaleX(${this.phaseDuration ? timeRemaining / this.phaseDuration : 0})`;
+        if (timer) timer.classList.toggle('urgent', timeRemaining > 0 && timeRemaining <= 10);
 
         if (timer) {
             const minutes = Math.floor(timeRemaining / 60);
@@ -373,11 +540,14 @@ class UIManager {
         const resolvedImage = roleImage || roleImageMap[role] || '/images/citizen.jpg';
 
         content.innerHTML = `
-            <img src="${resolvedImage}" alt="${role}" class="role-card-image">
-            <h2 class="role-card-title">${role.toUpperCase()}</h2>
+            <div class="flip-card">
+                <img src="${resolvedImage}" alt="Your role: ${role}" class="flip-face flip-front">
+                <div class="flip-face flip-back" aria-hidden="true"></div>
+            </div>
         `;
 
         modal.classList.remove('hidden');
+        document.getElementById('close-role-modal')?.focus({ preventScroll: true });
     }
 
     /**
@@ -407,9 +577,34 @@ class UIManager {
         if (doctorAction) doctorAction.classList.add('hidden');
         if (mafiaAction) mafiaAction.classList.add('hidden');
 
-        if (!gameState.isAlive()) return;
+        this.updateChatAccess();
+        const { killRule, doctorSelf, deadChat } = roomSettings.current;
+        const doctorHint = document.querySelector('#doctor-action .panel-hint');
+        if (doctorHint) doctorHint.textContent = `Choose one player to protect.${doctorSelf ? ' You can protect yourself.' : ''}`;
+        const mafiaHint = document.querySelector('#mafia-action .panel-hint');
+        if (mafiaHint) {
+            mafiaHint.textContent = killRule === 'unanimous'
+                ? 'Choose a target. The kill only happens if every mafia member picks the same player.'
+                : 'Choose a target. The player picked by the most mafia dies. A tie means no kill.';
+        }
+
+        // Players with nothing to do get an explanation instead of an empty box
+        const alive = gameState.isAlive();
+        const inGame = gameState.phase === 'night' || gameState.phase === 'day';
+        const sleeping = gameState.phase === 'night' && gameState.role === 'citizen' && !gameState.nightCanFinish;
+        const idle = document.getElementById('idle-msg');
+        if (idle) {
+            idle.textContent = !alive
+                ? `You have been eliminated. You can keep watching${deadChat ? ' and chatting' : ''}.`
+                : 'The town is asleep. Wait for morning, then help find the mafia.';
+            idle.classList.toggle('hidden', !inGame || (alive && !sleeping));
+        }
+
+        if (!alive || sleeping) return;
 
         if (gameState.phase === 'night') {
+            const nightTitle = document.getElementById('night-title');
+            if (nightTitle) nightTitle.textContent = gameState.role === 'citizen' ? 'Everyone has acted' : 'Your move';
             if (nightActions) nightActions.classList.remove('hidden');
             const nightMsg = document.getElementById('night-no-actions-msg');
             if (nightMsg) nightMsg.classList.add('hidden');
@@ -427,7 +622,8 @@ class UIManager {
                 doctorAction.classList.remove('hidden');
                 if (gameState.canPerformAction()) {
                     if (nightActionUsedMsg) nightActionUsedMsg.classList.add('hidden');
-                    this.renderTargetList('doctor-targets', gameState.getTargetablePlayers());
+                    this.renderTargetList('doctor-targets', 
+                        gameState.getAlivePlayers().filter(p => doctorSelf || p.id !== gameState.playerId));
                 } else {
                     if (nightActionUsedMsg) nightActionUsedMsg.classList.remove('hidden');
                     doctorAction.querySelector('.target-list') && (doctorAction.querySelector('.target-list').innerHTML = '');
@@ -493,10 +689,10 @@ class UIManager {
             return;
         }
         container.classList.remove('hidden');
-        container.innerHTML = '<p class="mafia-votes-title">Kill votes this night:</p>';
+        container.innerHTML = '<p class="vote-lines-title">Targets chosen tonight</p>';
         votes.forEach(v => {
             const line = document.createElement('div');
-            line.className = 'mafia-vote-line';
+            line.className = 'vote-line';
             line.textContent = `${v.voterName} → ${v.targetName}`;
             container.appendChild(line);
         });
@@ -514,10 +710,10 @@ class UIManager {
             return;
         }
         container.classList.remove('hidden');
-        container.innerHTML = '<p class="vote-breakdown-title">Who voted for whom:</p>';
+        container.innerHTML = '<p class="vote-lines-title">Votes so far</p>';
         breakdown.forEach(v => {
             const line = document.createElement('div');
-            line.className = 'vote-breakdown-line';
+            line.className = 'vote-line';
             line.textContent = `${v.voterName} → ${v.targetName}`;
             container.appendChild(line);
         });
@@ -535,11 +731,9 @@ class UIManager {
         players.forEach(player => {
             const btn = document.createElement('button');
             btn.className = 'target-btn';
-            btn.textContent = player.name;
+            btn.textContent = player.id === gameState.playerId ? `${player.name} (you)` : player.name;
             btn.dataset.targetId = player.id;
-            btn.addEventListener('click', () => {
-                this.selectTarget(containerId, player.id);
-            });
+            btn.addEventListener('click', () => this.handleNightAction(player.id, gameState.role));
             container.appendChild(btn);
         });
     }
@@ -553,19 +747,17 @@ class UIManager {
 
         container.innerHTML = '';
 
-        const selectVoteTarget = (targetId) => {
-            gameState.selectedTarget = targetId === 'null' || targetId === '' ? null : targetId;
-            document.querySelectorAll('#vote-targets .target-btn').forEach(btn => {
-                btn.classList.toggle('selected', (btn.dataset.targetId || '') === (targetId || ''));
-            });
-        };
+        if (!gameState.canPerformAction()) {
+            container.innerHTML = '<p class="panel-hint is-done">Your vote is in.</p>';
+            return;
+        }
 
         // Add skip button
         const skipBtn = document.createElement('button');
         skipBtn.className = 'target-btn skip-btn';
         skipBtn.textContent = 'Skip Vote';
         skipBtn.dataset.targetId = '';
-        skipBtn.addEventListener('click', () => selectVoteTarget(null));
+        skipBtn.addEventListener('click', () => this.selectVoteTarget(null));
         container.appendChild(skipBtn);
 
         // Add player buttons
@@ -574,35 +766,10 @@ class UIManager {
             btn.className = 'target-btn';
             btn.textContent = player.name;
             btn.dataset.targetId = player.id;
-            btn.addEventListener('click', () => selectVoteTarget(player.id));
+            btn.addEventListener('click', () => this.selectVoteTarget(player.id));
             container.appendChild(btn);
         });
-    }
-
-    /**
-     * Select a target (legacy method for separate action panel)
-     */
-    selectTarget(containerId, targetId) {
-        // Remove previous selection
-        document.querySelectorAll('.target-btn').forEach(btn => {
-            btn.classList.remove('selected');
-        });
-
-        // Mark selected
-        const btn = document.querySelector(`[data-target-id="${targetId}"]`);
-        if (btn) {
-            btn.classList.add('selected');
-            gameState.selectedTarget = targetId;
-        }
-
-        // Submit action based on context (night: send immediately; day: use Submit Vote button instead)
-        if (gameState.phase === 'night' && gameState.canPerformAction()) {
-            const action = gameState.role;
-            socketClient.sendNightAction(gameState.roomCode, action, targetId);
-            gameState.markActionSubmitted();
-            this.updateActionPanel();
-            this.renderPlayerCards(gameState.players, gameState.playerId);
-        }
+        this.selectVoteTarget(gameState.selectedTarget); // survive re-renders when others vote
     }
 
     /**
@@ -616,11 +783,13 @@ class UIManager {
         if (!messagesContainer) return;
 
         const messageDiv = document.createElement('div');
-        messageDiv.className = `message ${chatType === 'mafia' ? 'mafia' : ''}`;
+        messageDiv.className = 'message';
+        messageDiv.style.setProperty('--hue', this.playerHue(playerName));
+        if (playerId === gameState.playerId) messageDiv.classList.add('mine');
         
         const author = document.createElement('span');
         author.className = 'message-author';
-        author.textContent = playerName + ':';
+        author.textContent = playerName;
         
         const text = document.createElement('span');
         text.className = 'message-text';
@@ -630,6 +799,15 @@ class UIManager {
         messageDiv.appendChild(text);
         messagesContainer.appendChild(messageDiv);
         messagesContainer.scrollTop = messagesContainer.scrollHeight;
+
+        // Unread markers: phone nav badge, and a dot on the tab that is not open
+        if (playerId === gameState.playerId) return;
+        if (messagesContainer.offsetParent === null) {
+            const chatHidden = !document.querySelector('.chat-section')?.offsetParent;
+            if (chatHidden) this.setUnread(this.unreadChat + 1);
+            const tab = document.getElementById(chatType === 'mafia' ? 'mafia-chat-tab' : 'public-chat-tab');
+            if (tab && !tab.classList.contains('active')) tab.classList.add('has-unread');
+        }
     }
 
     /**
@@ -675,20 +853,37 @@ class UIManager {
     /**
      * Show game end screen
      */
-    showGameEnd(winner, reason, playerRole) {
+    showGameEnd(winner, reason, playerRole, players = []) {
+        const roster = document.getElementById('end-players');
+        if (roster) {
+            roster.innerHTML = '';
+            players.forEach(player => {
+                const li = document.createElement('li');
+                li.className = 'player-list-item';
+                const name = document.createElement('span');
+                name.className = 'player-list-name';
+                name.textContent = player.name;
+                const tag = document.createElement('span');
+                tag.className = `player-list-tag${player.role === 'mafia' ? ' is-mafia' : ''}`;
+                tag.textContent = this.roleName(player.role) + (player.isAlive ? '' : ', eliminated');
+                li.append(this.createAvatar(player.name), name, tag);
+                roster.appendChild(li);
+            });
+        }
+
         const endTitle = document.getElementById('end-title');
         const endMessage = document.getElementById('end-message');
         const endRoleDisplay = document.getElementById('end-role-display');
 
         if (endTitle) {
             if (winner === 'draw') {
-                endTitle.textContent = 'Draw!';
-                endTitle.style.color = '#FFA500';
+                endTitle.textContent = 'Draw';
+                endTitle.className = 'end-title';
             } else {
                 const isWinner = (winner === 'citizens' && (playerRole === 'citizen' || playerRole === 'detective' || playerRole === 'doctor')) ||
                     (winner === 'mafia' && playerRole === 'mafia');
-                endTitle.textContent = isWinner ? 'Victory!' : 'Defeat!';
-                endTitle.style.color = isWinner ? '#D32F2F' : '#FFFFFF';
+                endTitle.textContent = isWinner ? 'Victory' : 'Defeat';
+                endTitle.className = `end-title ${isWinner ? 'victory' : 'defeat'}`;
             }
         }
 
@@ -698,9 +893,8 @@ class UIManager {
 
         if (endRoleDisplay && gameState.roleImage) {
             endRoleDisplay.innerHTML = `
-                <p>Your role was:</p>
+                <p>You played</p>
                 <img src="${gameState.roleImage}" alt="${gameState.role}" class="role-card-image">
-                <h3 class="role-card-title">${gameState.role.toUpperCase()}</h3>
             `;
         }
 
@@ -712,19 +906,12 @@ class UIManager {
      */
     toggleMafiaChat(show) {
         const mafiaTab = document.getElementById('mafia-chat-tab');
-        const mafiaChat = document.getElementById('mafia-chat');
-        
-        if (mafiaTab) {
-            if (show) {
-                mafiaTab.classList.remove('hidden');
-            } else {
-                mafiaTab.classList.add('hidden');
-            }
-        }
-
-        if (mafiaChat && !show) {
-            mafiaChat.classList.remove('active');
-            document.getElementById('public-chat').classList.add('active');
+        if (mafiaTab) mafiaTab.classList.toggle('hidden', !show);
+        if (!show) {
+            mafiaTab?.classList.remove('active', 'has-unread');
+            document.getElementById('mafia-chat')?.classList.remove('active');
+            document.getElementById('public-chat-tab')?.classList.add('active');
+            document.getElementById('public-chat')?.classList.add('active');
         }
     }
 
@@ -734,7 +921,7 @@ class UIManager {
     updateRound(round) {
         const roundEl = document.getElementById('round-number');
         if (roundEl) {
-            roundEl.textContent = `Round ${round}`;
+            roundEl.textContent = round ? `Round ${round}` : '';
         }
     }
 
@@ -746,7 +933,7 @@ class UIManager {
         if (!listContainer) return;
 
         if (rooms.length === 0) {
-            listContainer.innerHTML = '<p style="text-align: center; color: rgba(255,255,255,0.5); padding: 20px;">No available rooms. Create one to get started!</p>';
+            listContainer.innerHTML = '<p class="empty-note">No open rooms right now. Create one and share the code.</p>';
             return;
         }
 
@@ -766,8 +953,7 @@ class UIManager {
             const details = document.createElement('div');
             details.className = 'room-item-details';
             details.innerHTML = `
-                <span>👥 ${room.playerCount}/${room.maxPlayers}</span>
-                <span class="room-item-status ${room.phase}">${room.phase === 'lobby' ? 'Lobby' : 'Playing'}</span>
+                <span>${room.playerCount} of ${room.maxPlayers} players</span>
             `;
             
             info.appendChild(code);
@@ -779,15 +965,13 @@ class UIManager {
                 const joinBtn = document.createElement('button');
                 joinBtn.className = 'btn btn-primary';
                 joinBtn.textContent = 'Join';
-                joinBtn.style.padding = '6px 12px';
-                joinBtn.style.fontSize = '12px';
                 joinBtn.addEventListener('click', (e) => {
                     e.stopPropagation();
                     this.joinRoomFromList(room.roomCode);
                 });
                 action.appendChild(joinBtn);
             } else {
-                action.innerHTML = '<span style="color: rgba(255,255,255,0.5); font-size: 12px;">In Game</span>';
+                action.innerHTML = '<span class="room-item-details">In game</span>';
             }
             
             roomItem.appendChild(info);
@@ -818,6 +1002,10 @@ class UIManager {
         if (roomCodeInput) {
             roomCodeInput.value = roomCode;
         }
+        const nameInput = document.getElementById('player-name-input');
+        const createName = document.getElementById('player-name-create')?.value.trim();
+        if (nameInput && !nameInput.value && createName) nameInput.value = createName;
+        if (nameInput && !nameInput.value) nameInput.focus();
 
         // Check room status
         socketClient.checkRoom(roomCode);
@@ -846,7 +1034,7 @@ class UIManager {
         
         if (aliveEnemies.length === 0) {
             // No other alive players to vote for
-            playersContainer.innerHTML = '<p style="text-align: center; color: rgba(255,255,255,0.5);">No other players to vote for</p>';
+            playersContainer.innerHTML = '<p class="empty-note">No other players to vote for</p>';
             confirmBtn.disabled = true;
             skipBtn.disabled = false;
         } else {
@@ -854,19 +1042,22 @@ class UIManager {
                 const btn = document.createElement('button');
                 btn.className = 'vote-dialog-player';
                 btn.dataset.playerId = player.id;
-                btn.innerHTML = `
-                    <span>${player.name}</span>
-                    <span class="vote-dialog-player-check" style="display: none;">✓</span>
-                `;
+                btn.type = 'button';
+                const label = document.createElement('span');
+                label.className = 'vote-dialog-player-name';
+                label.textContent = player.name;
+                const check = document.createElement('span');
+                check.className = 'material-icons';
+                check.setAttribute('aria-hidden', 'true');
+                check.textContent = 'check_circle';
+                btn.append(this.createAvatar(player.name), label, check);
                 btn.addEventListener('click', () => {
                     // Unselect previous
                     playersContainer.querySelectorAll('.vote-dialog-player').forEach(b => {
                         b.classList.remove('selected');
-                        b.querySelector('.vote-dialog-player-check').style.display = 'none';
                     });
                     // Select this one
                     btn.classList.add('selected');
-                    btn.querySelector('.vote-dialog-player-check').style.display = 'inline';
                     gameState.selectedVoteTarget = player.id;
                     confirmBtn.disabled = false;
                 });
@@ -920,8 +1111,8 @@ class UIManager {
         status.classList.add('success');
         status.classList.remove('waiting');
         status.textContent = playersRemaining > 0
-            ? `✓ Vote submitted! Waiting for ${playersRemaining} more player(s)...`
-            : `✓ All players voted! Phase ending...`;
+            ? 'Your vote is in.'
+            : 'Everyone has voted.';
     }
 
     /**
@@ -934,7 +1125,7 @@ class UIManager {
         status.classList.remove('hidden');
         status.classList.remove('success');
         status.classList.add('waiting');
-        status.textContent = `⏳ Waiting for ${playersRemaining} more player(s) to vote...`;
+        status.textContent = `Waiting for ${playersRemaining} more ${playersRemaining === 1 ? 'vote' : 'votes'}`;
     }
 }
 

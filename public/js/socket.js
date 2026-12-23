@@ -17,6 +17,8 @@ class SocketClient {
      * Connect to server
      */
     connect() {
+        // Already open or opening: a second socket would take over the first one's seat
+        if (this.ws && this.ws.readyState <= WebSocket.OPEN) return this.ws;
         try {
             // Determine WebSocket URL
             const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -69,14 +71,14 @@ class SocketClient {
                     }, this.reconnectDelay * this.reconnectAttempts);
                 } else {
                     console.error('❌ Max reconnection attempts reached');
-                    alert('Connection lost. Please refresh the page.');
+                    uiManager.toast('Connection lost. Refresh the page to continue.', 'error', 10000);
                 }
             };
 
             return this.ws;
         } catch (error) {
             console.error('❌ Failed to initialize WebSocket:', error);
-            alert('Failed to connect to server. Please check if the server is running.');
+            uiManager.toast('Could not reach the server. Refresh to try again.', 'error', 10000);
             return null;
         }
     }
@@ -298,3 +300,12 @@ class SocketClient {
 
 // Export singleton instance
 const socketClient = new SocketClient();
+
+// Phones close the socket while locked: reconnect as soon as the player looks again
+const reconnectNow = () => {
+    if (document.hidden || !socketClient.ws || socketClient.ws.readyState <= WebSocket.OPEN) return;
+    socketClient.reconnectAttempts = 0;
+    socketClient.connect();
+};
+document.addEventListener('visibilitychange', reconnectNow);
+window.addEventListener('online', reconnectNow);

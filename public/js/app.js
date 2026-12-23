@@ -165,11 +165,40 @@ class App {
             closeRoleModal.addEventListener('click', () => uiManager.hideRoleCard());
         }
 
+        document.getElementById('show-role-btn')?.addEventListener('click', () => {
+            if (gameState.role) uiManager.showRoleCard(gameState.role, gameState.roleImage);
+        });
+        document.getElementById('vote-dialog-close-btn')?.addEventListener('click', () => uiManager.hideVotingDialog());
+        document.querySelectorAll('.nav-btn').forEach(btn => {
+            btn.addEventListener('click', () => uiManager.setGameView(btn.dataset.viewTarget));
+        });
+
+        // Tapping outside or pressing Escape closes a dialog
+        document.getElementById('role-modal')?.addEventListener('click', (e) => {
+            if (e.target === e.currentTarget) uiManager.hideRoleCard();
+        });
+        document.getElementById('vote-dialog-modal')?.addEventListener('click', (e) => {
+            if (e.target === e.currentTarget) uiManager.hideVotingDialog();
+        });
+        document.addEventListener('keydown', (e) => {
+            if (e.key !== 'Escape') return;
+            uiManager.hideRoleCard();
+            uiManager.hideVotingDialog();
+        });
+        document.getElementById('player-name-create')?.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') this.handleCreateRoom();
+        });
+
         // End screen
         const playAgainBtn = document.getElementById('play-again-btn');
         if (playAgainBtn) {
             playAgainBtn.addEventListener('click', () => this.handlePlayAgain());
         }
+        document.getElementById('end-leave-btn')?.addEventListener('click', () => this.handleLeaveRoom());
+
+        const help = document.getElementById('help-dialog');
+        document.getElementById('help-btn')?.addEventListener('click', () => help.showModal());
+        help?.addEventListener('click', (e) => { if (e.target === help) help.close(); });
     }
 
     /**
@@ -194,6 +223,28 @@ class App {
                     onlineCountEl.textContent = data.onlineCount;
                 }
             }
+            // Connection came back mid-game: reclaim our seat
+            if (gameState.roomCode && gameState.rejoinToken) {
+                socketClient.send('rejoin-room', { roomCode: gameState.roomCode, token: gameState.rejoinToken });
+            }
+        });
+
+        // Seat reclaimed after a dropped connection or page refresh (room-state follows)
+        socketClient.on('rejoined', (data) => {
+            socketClient.socketId = data.playerId;
+            gameState.playerId = data.playerId;
+            gameState.roomCode = data.roomCode;
+            if (data.role) gameState.setRole(data.role, data.roleImage, data.mafiaTeammateIds);
+            if (data.phase === 'night' || data.phase === 'day') {
+                gameState.updatePhase(data.phase, 0);
+                if (data.hasActed && !(data.phase === 'night' && data.role === 'mafia')) gameState.markActionSubmitted();
+                gameState.nightCanFinish = !!data.nightCanFinish;
+                uiManager.toggleMafiaChat(data.phase === 'night' && data.role === 'mafia');
+            } else if (data.phase === 'lobby') {
+                uiManager.showScreen('lobby');
+            }
+            uiManager.updateRoomCode(data.roomCode);
+            uiManager.toast('You are back in the game');
         });
         
         // Room joined (for the joining player) - FIXED: Only navigate if on landing screen
@@ -214,6 +265,12 @@ class App {
             }
             
             this.isCreator = data.isCreator || false;
+            gameState.rejoinToken = data.rejoinToken || null;
+            roomSettings.sync({ settings: data.settings, isHost: this.isCreator, playerCount: data.players?.length });
+            if (this.isCreator) roomSettings.restoreSaved();
+            try {
+                if (data.rejoinToken) sessionStorage.setItem('mafia_rejoinToken', data.rejoinToken);
+            } catch (e) { /* ignore */ }
             
             // CRITICAL: Only navigate to lobby if we're still on landing screen
             // This prevents navigation if room doesn't exist (error would have been shown)
@@ -323,8 +380,12 @@ class App {
         // Phase updates (include nightNumber for Night 2 = no actions)
         socketClient.on('phase-update', (data) => {
             if (typeof uiManager === 'undefined') return;
+            const isTick = gameState.phase === data.phase;
             gameState.updatePhase(data.phase, data.timeRemaining, data.nightNumber);
             uiManager.updatePhaseIndicator(data.phase, data.timeRemaining, data.nightNumber);
+            if (data.round !== undefined) uiManager.updateRound(data.round);
+            // Rebuilding buttons every second would swallow taps in progress
+            if (isTick) return;
             uiManager.updateActionPanel();
             // Refresh player cards to show updated states
             uiManager.renderPlayerCards(gameState.players, gameState.playerId);
@@ -406,8 +467,8 @@ class App {
                 uiManager.updateActionPanel();
                 uiManager.renderPlayerCards(gameState.players, gameState.playerId);
             }
-            const result = data.isMafia ? 'is Mafia' : 'is not Mafia';
-            alert(`Investigation Result: ${data.targetName} ${result}`);
+            const result = data.isMafia ? 'is mafia' : 'is not mafia';
+            uiManager.toast(`${data.targetName} ${result}`, data.isMafia ? 'error' : 'info', 6000);
         });
 
         // Vote cast (all players see who voted for whom)
@@ -458,7 +519,8 @@ class App {
         // Game ended
         socketClient.on('game-ended', (data) => {
             if (typeof uiManager === 'undefined') return;
-            uiManager.showGameEnd(data.winner, data.reason, gameState.role);
+            uiManager.showGameEnd(data.winner, data.reason, gameState.role, data.players);
+            uiManager.updateEndActions(this.isCreator);
         });
 
         // Error - FIXED: Handle join errors, show "No room with this code"
@@ -475,18 +537,18 @@ class App {
             // If we're on landing screen, show error in status display
             const statusEl = document.getElementById('room-status-display');
             if (statusEl && (uiManager.currentScreen === 'landing' || !uiManager.currentScreen)) {
-                // Show "No room with this code" for room-related errors
-                if (errorMessage.includes('Room') || errorMessage.includes('room') || errorMessage.includes('join') || errorMessage.includes('code')) {
-                    statusEl.textContent = 'No room with this code';
-                } else {
-                    statusEl.textContent = errorMessage;
-                }
+                statusEl.textContent = errorMessage;
                 statusEl.className = 'room-status error';
+                const createStatus = document.getElementById('create-room-status');
+                if (createStatus && createStatus.textContent) {
+                    createStatus.textContent = errorMessage;
+                    createStatus.className = 'room-status error';
+                }
                 // CRITICAL: Ensure we stay on landing screen (don't navigate to lobby)
                 uiManager.showScreen('landing');
             } else {
                 // Otherwise show alert for other errors
-                alert(errorMessage);
+                uiManager.toast(errorMessage, 'error');
             }
         });
 
@@ -506,11 +568,11 @@ class App {
                 console.log('❌ Room not found:', data);
             } else {
                 if (data.canJoin) {
-                    statusEl.textContent = `✅ Room found! ${data.playerCount} player(s) in lobby. Ready to join!`;
+                    statusEl.textContent = `Room found with ${data.playerCount} ${data.playerCount === 1 ? 'player' : 'players'}. You can join.`;
                     statusEl.className = 'room-status success';
                     console.log('✅ Room found and can join:', data);
                 } else {
-                    statusEl.textContent = `Room is in ${data.phase} phase. Cannot join.`;
+                    statusEl.textContent = 'This game has already started.';
                     statusEl.className = 'room-status error';
                     console.log('⚠️ Room found but cannot join:', data);
                 }
@@ -545,7 +607,7 @@ class App {
         // Room no longer exists (deleted or closed) — notify and return to main page (only if we're in that room)
         socketClient.on('room-deleted', (data) => {
             const deletedRoom = data?.roomCode;
-            if (!gameState.roomCode || gameState.roomCode === deletedRoom) {
+            if (gameState.roomCode && gameState.roomCode === deletedRoom) {
                 this.handleRoomDeleted(data);
             }
         });
@@ -553,6 +615,17 @@ class App {
         // Kicked from room by host — return to main page
         socketClient.on('kicked', (data) => {
             this.handleRoomDeleted({ ...data, message: data.message || 'You were kicked from the room by the host.' });
+        });
+
+        socketClient.on('settings-updated', (data) => {
+            // The host already shows its own newest change; an echo could undo a quick second tap
+            if (!this.isCreator) roomSettings.sync({ settings: data.settings });
+        });
+
+        // Host chose to play again: same room, back to the lobby
+        socketClient.on('room-reset', () => {
+            this.resetRound();
+            uiManager.showScreen('lobby');
         });
 
         // Someone was kicked — update players list (creator and others in lobby)
@@ -575,7 +648,7 @@ class App {
                 if (data.error === 'Room not found' || (data.error && data.error.toLowerCase().includes('room not found'))) {
                     this.handleRoomDeleted({ message: data.error, roomCode: data.roomCode });
                 } else {
-                    alert('Error getting room state: ' + data.error);
+                    uiManager.toast(data.error, 'error');
                 }
                 return;
             }
@@ -587,6 +660,8 @@ class App {
             
             if (data.players && Array.isArray(data.players)) {
                 this.isCreator = data.isCreator || false;
+                roomSettings.sync({ settings: data.settings, isHost: this.isCreator });
+                uiManager.updateEndActions(this.isCreator);
                 console.log('✅ Valid players array received:', data.players.length, 'players');
                 console.log('👥 Players array:', data.players);
                 uiManager.updatePlayersList(data.players, data.isCreator);
@@ -599,7 +674,7 @@ class App {
                     uiManager.showScreen('game');
                     uiManager.renderPlayerCards(data.players, gameState.playerId);
                     uiManager.updatePhaseIndicator(data.phase, data.timeRemaining != null ? data.timeRemaining : 0);
-                    if (data.phase === 'day') uiManager.renderVoteBreakdown(gameState.voteBreakdown || []);
+                    uiManager.updateActionPanel();
                 }
                 // Double-check after update
                 setTimeout(() => {
@@ -739,8 +814,7 @@ class App {
             
             // CRITICAL: Show error and ensure we stay on landing screen
             if (statusEl) {
-                const errorMsg = error.message || 'No room with this code';
-                statusEl.textContent = errorMsg.includes('code') || errorMsg.includes('room') ? 'No room with this code' : errorMsg;
+                statusEl.textContent = error.message || 'No room with this code';
                 statusEl.className = 'room-status error';
             }
             
@@ -928,17 +1002,17 @@ class App {
     /**
      * Try to rejoin room from sessionStorage (after refresh)
      */
-    tryRejoinFromStorage(roomCode, playerName) {
-        if (!roomCode || !playerName) return;
+    tryRejoinFromStorage(roomCode, playerName, token) {
+        if (!roomCode || !playerName || !token) return;
         const statusEl = document.getElementById('room-status-display');
         if (statusEl) {
             statusEl.textContent = 'Rejoining room...';
             statusEl.className = 'room-status info';
         }
         gameState.init(roomCode, playerName, socketClient.getId());
-        uiManager.updateRoomCode(roomCode);
-        socketClient.joinRoom(roomCode, playerName);
-        // If rejoin fails, error handler will clear status
+        gameState.rejoinToken = token;
+        socketClient.send('rejoin-room', { roomCode, token });
+        // If the room is gone the server answers with room-deleted, which resets the page
     }
 
     /**
@@ -953,11 +1027,15 @@ class App {
         if (tab === 'create') {
             createTab?.classList.add('active');
             joinTab?.classList.remove('active');
+            createTab?.setAttribute('aria-selected', 'true');
+            joinTab?.setAttribute('aria-selected', 'false');
             createSection?.classList.add('active');
             joinSection?.classList.remove('active');
         } else {
             joinTab?.classList.add('active');
             createTab?.classList.remove('active');
+            joinTab?.setAttribute('aria-selected', 'true');
+            createTab?.setAttribute('aria-selected', 'false');
             joinSection?.classList.add('active');
             createSection?.classList.remove('active');
         }
@@ -1034,7 +1112,7 @@ class App {
         const roomCode = gameState.roomCode;
         if (navigator.clipboard) {
             navigator.clipboard.writeText(roomCode).then(() => {
-                alert('Room code copied to clipboard!');
+                uiManager.toast('Room code copied');
             });
         } else {
             // Fallback for older browsers
@@ -1044,7 +1122,7 @@ class App {
             input.select();
             document.execCommand('copy');
             document.body.removeChild(input);
-            alert('Room code copied to clipboard!');
+            uiManager.toast('Room code copied');
         }
     }
 
@@ -1076,7 +1154,9 @@ class App {
             mafiaTab?.classList.remove('active');
             publicChat?.classList.add('active');
             mafiaChat?.classList.remove('active');
+            publicTab?.classList.remove('has-unread');
         } else {
+            mafiaTab?.classList.remove('has-unread');
             mafiaTab?.classList.add('active');
             publicTab?.classList.remove('active');
             mafiaChat?.classList.add('active');
@@ -1196,7 +1276,7 @@ class App {
             : null;
 
         if (!targetId) {
-            alert('Please select a player to vote for');
+            uiManager.toast('Choose a player first', 'error');
             return;
         }
 
@@ -1207,6 +1287,9 @@ class App {
         // Get count of players still needing to vote
         const alive = gameState.players.filter(p => p.isAlive && p.id !== gameState.playerId);
         uiManager.showVoteSubmittedStatus(alive.length);
+        uiManager.updateActionPanel();
+        uiManager.renderPlayerCards(gameState.players, gameState.playerId);
+        setTimeout(() => uiManager.hideVotingDialog(), 900);
         
         console.log(`✅ Vote submitted for: ${gameState.players.find(p => p.id === targetId)?.name || 'Unknown'}`);
     }
@@ -1229,6 +1312,9 @@ class App {
         // Get count of players still needing to vote
         const alive = gameState.players.filter(p => p.isAlive && p.id !== gameState.playerId);
         uiManager.showVoteSubmittedStatus(alive.length);
+        uiManager.updateActionPanel();
+        uiManager.renderPlayerCards(gameState.players, gameState.playerId);
+        setTimeout(() => uiManager.hideVotingDialog(), 900);
         
         console.log(`✅ Vote skipped`);
     }
@@ -1256,7 +1342,7 @@ class App {
      * Handle play again
      */
     handlePlayAgain() {
-        this.returnToMainPage();
+        socketClient.send('play-again', { roomCode: gameState.roomCode });
     }
 
     /**
@@ -1265,8 +1351,19 @@ class App {
      */
     handleRoomDeleted(data) {
         const message = data?.message || 'This room no longer exists or was closed.';
-        uiManager.showModeratorMessage(message);
         this.returnToMainPage();
+        uiManager.toast(message, 'error', 5000);
+    }
+
+    /**
+     * Forget the finished game but stay in the room
+     */
+    resetRound() {
+        gameState.setRole(null, null, []);
+        gameState.updatePhase('lobby', 0, 0);
+        gameState.players = [];
+        gameState.investigationResults = {};
+        uiManager.resetGameView();
     }
 
     /**
@@ -1275,13 +1372,13 @@ class App {
     returnToMainPage() {
         gameState.roomCode = null;
         gameState.playerName = null;
-        gameState.role = null;
-        gameState.phase = 'lobby';
-        gameState.players = [];
+        gameState.rejoinToken = null;
+        this.resetRound();
 
         try {
             sessionStorage.removeItem('mafia_roomCode');
             sessionStorage.removeItem('mafia_playerName');
+            sessionStorage.removeItem('mafia_rejoinToken');
             localStorage.removeItem('mafia_roomCode');
             localStorage.removeItem('mafia_playerName');
         } catch (e) { /* ignore */ }
@@ -1340,8 +1437,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 try {
                     const savedRoom = sessionStorage.getItem('mafia_roomCode');
                     const savedName = sessionStorage.getItem('mafia_playerName');
-                    if (savedRoom && savedName) {
-                        app.tryRejoinFromStorage(savedRoom, savedName);
+                    const token = sessionStorage.getItem('mafia_rejoinToken');
+                    if (savedRoom && savedName && token) {
+                        app.tryRejoinFromStorage(savedRoom, savedName, token);
                     }
                 } catch (e) { /* ignore */ }
             }, 100);

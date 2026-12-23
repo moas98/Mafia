@@ -1,0 +1,222 @@
+/**
+ * Lobby settings panel. The host edits; everyone else sees the same values read-only.
+ */
+import { DEFAULT_SETTINGS, LIMITS, sanitizeSettings, roleCounts, checkSettings } from './rules.js?v=4';
+
+const STORAGE_KEY = 'mafia_settings';
+
+const formatTime = (s) => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m${s % 60 ? ` ${s % 60}s` : ''}`);
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+const FIELDS = [
+    { group: 'Roles' },
+    { key: 'mafia', role: 'mafia', type: 'stepper', label: 'Mafia', info: 'Choose a victim together each night.' },
+    { key: 'detectives', role: 'detective', type: 'stepper', label: 'Officers', info: 'Learn whether one player is mafia each night.' },
+    { key: 'doctors', role: 'doctor', type: 'stepper', label: 'Doctors', info: 'Protect one player from the kill each night.' },
+    { group: 'Time' },
+    { key: 'nightSeconds', type: 'stepper', label: 'Night', info: 'Can end early once every role has acted.' },
+    { key: 'daySeconds', type: 'stepper', label: 'Day', info: 'Discussion and voting. Ends once everyone has voted.' },
+    { group: 'Rules' },
+    {
+        key: 'killRule', type: 'choice', label: 'Mafia kill', options: [['unanimous', 'All agree'], ['most', 'Most votes']],
+        info: 'All agree: a split means no kill. Most votes: the top target dies, a tie means no kill.'
+    },
+    {
+        key: 'voteRule', type: 'choice', label: 'Town vote', options: [['most', 'Most votes'], ['majority', 'Over half']],
+        info: 'Over half: someone is only voted out by more than half of the living players. Ties never eliminate.'
+    },
+    { key: 'doctorSelf', type: 'toggle', label: 'Doctor can protect themselves', info: 'Off makes the doctor easier to kill.' },
+    { key: 'revealRoles', type: 'toggle', label: 'Reveal roles on elimination', info: 'Off keeps everyone guessing until the end.' },
+    { key: 'hiddenVotes', type: 'toggle', label: 'Secret voting', info: 'Shows vote totals but not who voted for whom.' },
+    { key: 'nightChat', type: 'toggle', label: 'Public chat at night', info: 'The mafia always have their own chat at night.' },
+    { key: 'deadChat', type: 'toggle', label: 'Eliminated players can chat', info: 'They may give away what they know.' }
+];
+
+class RoomSettings {
+    constructor() {
+        this.current = { ...DEFAULT_SETTINGS };
+        this.isHost = false;
+        this.playerCount = 0;
+        this.controls = {};
+        this.build();
+    }
+
+    build() {
+        const root = document.getElementById('settings-fields');
+        let group = null;
+        for (const field of FIELDS) {
+            if (field.group) {
+                group = document.createElement('fieldset');
+                group.className = 'settings-group';
+                const legend = document.createElement('legend');
+                legend.textContent = field.group;
+                group.appendChild(legend);
+                root.appendChild(group);
+                continue;
+            }
+            const row = document.createElement('div');
+            row.className = `setting setting-${field.type}`;
+            row.innerHTML = `
+                <div class="setting-text">
+                    <span class="setting-label" id="label-${field.key}">${field.label}</span>
+                    <span class="setting-info" id="info-${field.key}">${field.info}</span>
+                </div>`;
+            row.appendChild(this.createControl(field));
+            group.appendChild(row);
+        }
+
+        document.getElementById('settings-reset').addEventListener('click', () => this.save({ ...DEFAULT_SETTINGS }));
+        // Room for everything on large screens; collapsed on phones so players stay in view
+        document.getElementById('settings-panel').open = window.matchMedia('(min-width: 960px)').matches;
+        this.render();
+    }
+
+    createControl(field) {
+        const { key, type, label } = field;
+        const make = (tag, className, text) => {
+            const el = document.createElement(tag);
+            el.className = className;
+            if (tag === 'button') el.type = 'button';
+            if (text) el.textContent = text;
+            return el;
+        };
+
+        if (type === 'stepper') {
+            const box = make('div', 'stepper');
+            const minus = make('button', 'stepper-btn', '\u2212');
+            const value = make('output', 'stepper-value');
+            const plus = make('button', 'stepper-btn', '+');
+            minus.setAttribute('aria-label', `Less: ${label}`);
+            plus.setAttribute('aria-label', `More: ${label}`);
+            minus.addEventListener('click', () => this.step(field, -1));
+            plus.addEventListener('click', () => this.step(field, 1));
+            box.append(minus, value, plus);
+            this.controls[key] = { minus, value, plus };
+            return box;
+        }
+
+        if (type === 'toggle') {
+            const button = make('button', 'switch');
+            button.setAttribute('role', 'switch');
+            button.setAttribute('aria-labelledby', `label-${key}`);
+            button.setAttribute('aria-describedby', `info-${key}`);
+            button.addEventListener('click', () => this.save({ ...this.current, [key]: !this.current[key] }));
+            this.controls[key] = { button };
+            return button;
+        }
+
+        const box = make('div', 'segmented');
+        box.setAttribute('role', 'group');
+        box.setAttribute('aria-labelledby', `label-${key}`);
+        const buttons = field.options.map(([value, text]) => {
+            const button = make('button', 'segment', text);
+            button.addEventListener('click', () => this.save({ ...this.current, [key]: value }));
+            box.appendChild(button);
+            return { value, button };
+        });
+        this.controls[key] = { buttons };
+        return box;
+    }
+
+    /** Value shown for a stepper: recommended counts while roles are automatic */
+    valueOf(field) {
+        return field.role && this.current.autoRoles
+            ? roleCounts(this.current, this.playerCount)[field.role]
+            : this.current[field.key];
+    }
+
+    step(field, direction) {
+        const next = { ...this.current };
+        if (field.role && next.autoRoles) {
+            // Start customising from the recommended numbers
+            const counts = roleCounts(next, this.playerCount);
+            Object.assign(next, { autoRoles: false, mafia: counts.mafia, detectives: counts.detective, doctors: counts.doctor });
+        }
+        next[field.key] += direction * LIMITS[field.key].step;
+        this.save(next);
+    }
+
+    /** Host change: apply locally, remember for next time, tell the room */
+    save(settings) {
+        if (!this.isHost) return;
+        this.current = sanitizeSettings(settings);
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(this.current)); } catch (e) { /* private mode */ }
+        socketClient.send('update-settings', { roomCode: gameState.roomCode, settings: this.current });
+        this.render();
+    }
+
+    /** New room: start from this host's last settings */
+    restoreSaved() {
+        try {
+            const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+            if (saved) this.save(saved);
+        } catch (e) { /* nothing usable saved */ }
+    }
+
+    /** Update from the server */
+    sync({ settings, isHost, playerCount }) {
+        if (settings) this.current = sanitizeSettings(settings);
+        if (isHost !== undefined) this.isHost = isHost;
+        if (playerCount !== undefined) this.playerCount = playerCount;
+        this.render();
+    }
+
+    render() {
+        const { current, isHost } = this;
+        for (const field of FIELDS) {
+            const control = this.controls[field.key];
+            if (!control) continue;
+            if (field.type === 'stepper') {
+                const value = this.valueOf(field);
+                const { min, max } = LIMITS[field.key];
+                control.value.textContent = field.key.endsWith('Seconds') ? formatTime(value) : value;
+                control.minus.disabled = !isHost || value <= min;
+                control.plus.disabled = !isHost || value >= max;
+            } else if (field.type === 'toggle') {
+                control.button.setAttribute('aria-checked', String(current[field.key]));
+                control.button.disabled = !isHost;
+            } else {
+                control.buttons.forEach(({ value, button }) => {
+                    button.setAttribute('aria-pressed', String(current[field.key] === value));
+                    button.disabled = !isHost;
+                });
+            }
+        }
+
+        const counts = roleCounts(current, this.playerCount);
+        const check = checkSettings(current, this.playerCount);
+        document.getElementById('settings-panel').classList.toggle('read-only', !isHost);
+        document.getElementById('settings-reset').classList.toggle('hidden', !isHost);
+        document.getElementById('settings-who').textContent = isHost
+            ? (current.autoRoles ? 'Roles adjust to the number of players. Change one to set them yourself.' : 'You are setting the roles yourself.')
+            : 'Only the host can change these.';
+        document.getElementById('settings-summary').textContent = [
+            `${counts.mafia} mafia`,
+            plural(counts.detective, 'officer'),
+            plural(counts.doctor, 'doctor'),
+            `night ${formatTime(current.nightSeconds)}`,
+            `day ${formatTime(current.daySeconds)}`
+        ].join(', ');
+
+        // Problems sit next to Start, outside the collapsible panel, so they are never hidden
+        const alerts = document.getElementById('settings-alerts');
+        alerts.innerHTML = '';
+        const add = (kind, icon, text) => {
+            const line = document.createElement('p');
+            line.className = `notice notice-${kind}`;
+            const mark = document.createElement('span');
+            mark.className = 'material-icons';
+            mark.setAttribute('aria-hidden', 'true');
+            mark.textContent = icon;
+            line.append(mark, text);
+            alerts.appendChild(line);
+        };
+        check.errors.forEach(t => add('error', 'block', t));
+        check.warnings.forEach(t => add('warning', 'warning', t));
+        check.notes.forEach(t => add('info', 'info', t));
+
+        document.getElementById('start-game-btn').disabled = check.errors.length > 0;
+    }
+}
+
+window.roomSettings = new RoomSettings();
