@@ -263,6 +263,9 @@ class UIManager {
                     li.appendChild(tag);
                 }
                 if (isCreator && player.id !== currentPlayerId) {
+                    const actions = document.createElement('div');
+                    actions.className = 'player-list-actions';
+
                     const kickBtn = document.createElement('button');
                     kickBtn.type = 'button';
                     kickBtn.className = 'btn-kick';
@@ -276,7 +279,23 @@ class UIManager {
                             socketClient.kickPlayer(gameState.roomCode, pid);
                         }
                     });
-                    li.appendChild(kickBtn);
+
+                    const banBtn = document.createElement('button');
+                    banBtn.type = 'button';
+                    banBtn.className = 'btn-ban';
+                    banBtn.title = 'Ban player';
+                    banBtn.textContent = 'Ban';
+                    banBtn.dataset.playerId = player.id || '';
+                    banBtn.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        const pid = banBtn.dataset.playerId;
+                        if (pid && confirm(`Ban ${player.name} from this room? They won't be able to rejoin unless unbanned.`)) {
+                            socketClient.banPlayer(gameState.roomCode, pid);
+                        }
+                    });
+
+                    actions.append(kickBtn, banBtn);
+                    li.appendChild(actions);
                 }
                 list.appendChild(li);
             });
@@ -304,6 +323,44 @@ class UIManager {
                 startSection.classList.add('hidden');
             }
         }
+    }
+
+    /**
+     * Update banned players list in lobby (host only)
+     */
+    updateBannedList(banned = [], isCreator = false) {
+        const section = document.getElementById('banned-section');
+        const list = document.getElementById('banned-list');
+        const count = document.getElementById('banned-count');
+        if (!section || !list) return;
+
+        const items = isCreator && Array.isArray(banned) ? banned : [];
+        section.classList.toggle('hidden', items.length === 0);
+        if (count) count.textContent = items.length;
+        list.innerHTML = '';
+
+        items.forEach((entry) => {
+            const li = document.createElement('li');
+            li.className = 'player-list-item';
+            li.appendChild(this.createAvatar(entry.name || 'Player'));
+
+            const name = document.createElement('span');
+            name.className = 'player-list-name';
+            name.textContent = entry.name || 'Player';
+            li.appendChild(name);
+
+            const unbanBtn = document.createElement('button');
+            unbanBtn.type = 'button';
+            unbanBtn.className = 'btn-unban';
+            unbanBtn.title = 'Remove from ban list';
+            unbanBtn.textContent = 'Unban';
+            unbanBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                socketClient.unbanPlayer(gameState.roomCode, entry.id);
+            });
+            li.appendChild(unbanBtn);
+            list.appendChild(li);
+        });
     }
 
     /**

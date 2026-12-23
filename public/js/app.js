@@ -678,6 +678,7 @@ class App {
                 console.log('✅ Valid players array received:', data.players.length, 'players');
                 console.log('👥 Players array:', data.players);
                 uiManager.updatePlayersList(data.players, data.isCreator);
+                uiManager.updateBannedList(data.banned || [], this.isCreator);
                 // If we're in game phase (e.g. rejoin after refresh), show game screen
                 if (data.phase === 'night' || data.phase === 'day') {
                     gameState.updatePhase(data.phase, data.timeRemaining != null ? data.timeRemaining : 0, data.nightNumber);

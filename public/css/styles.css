@@ -606,13 +606,37 @@ body[data-screen='game'] .footer {
     color: var(--muted);
 }
 
-.btn-kick {
+.player-list-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: none;
+}
+
+.btn-kick,
+.btn-ban,
+.btn-unban {
     min-height: 44px;
-    padding: 0 14px;
+    padding: 0 12px;
     border-radius: 8px;
-    font-size: 15px;
+    font-size: 14px;
     font-weight: 600;
+}
+
+.btn-kick {
+    color: var(--muted);
+}
+
+.btn-ban {
     color: var(--crimson-text);
+}
+
+.btn-unban {
+    color: var(--green-text);
+}
+
+.banned-section {
+    margin-top: 18px;
 }
 
 .waiting-message {
@@ -2051,7 +2075,9 @@ body[data-screen='game'] .footer {
 
     .btn-ghost:hover,
     .btn-icon:not(.btn-send):hover,
-    .btn-kick:hover {
+    .btn-kick:hover,
+    .btn-ban:hover,
+    .btn-unban:hover {
         background: var(--line);
         color: var(--text);
     }

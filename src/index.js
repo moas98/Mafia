@@ -205,10 +205,12 @@ export class MafiaRoom extends DurableObject {
   }
 
   buildRoomState(room, socketId) {
+    const isCreator = room.players[0]?.id === socketId;
     return {
       roomCode: room.code,
       players: this.roomPlayers(room),
-      isCreator: room.players[0]?.id === socketId,
+      banned: isCreator ? (room.banned || []).map(({ id, name }) => ({ id, name })) : [],
+      isCreator,
       settings: room.settings,
       phase: room.phase,
       round: room.round,
@@ -430,6 +432,8 @@ export class MafiaRoom extends DurableObject {
       case "check-room": this.checkRoom(ws, data.roomCode); break;
       case "leave-room": this.leaveRoom(ws, socketId, data.roomCode); break;
       case "kick-player": this.kickPlayer(ws, socketId, data); break;
+      case "ban-player": this.banPlayer(ws, socketId, data); break;
+      case "unban-player": this.unbanPlayer(ws, socketId, data); break;
       case "chat-message": this.chatMessage(ws, socketId, data); break;
       case "update-settings": this.updateSettings(ws, socketId, data); break;
       case "play-again": this.playAgain(ws, socketId, data.roomCode); break;
@@ -466,7 +470,8 @@ export class MafiaRoom extends DurableObject {
       nightNumber: 0,
       timeRemaining: 0,
       timer: null,
-      players: [{ id: socketId, token: randomId(), name, role: null, isAlive: true, disconnected: false }],
+      players: [{ id: socketId, token: randomId(), clientId: String(data.clientId || "").slice(0, 80) || null, name, role: null, isAlive: true, disconnected: false }],
+      banned: [],
       nightActions: {},
       votes: {},
       skipVotes: new Set(),
@@ -483,16 +488,21 @@ export class MafiaRoom extends DurableObject {
   joinRoom(ws, socketId, data) {
     const code = String(data.roomCode || "").trim().toUpperCase();
     const name = String(data.playerName || "").trim();
+    const clientId = String(data.clientId || "").slice(0, 80) || null;
     const room = this.rooms.get(code);
     if (!room) return this.send(ws, "error", { message: "No room with this code" });
     if (!name) return this.send(ws, "error", { message: "Player name is required" });
+    const nameKey = name.toLowerCase();
+    if ((room.banned || []).some((b) => (clientId && b.clientId === clientId) || b.key === nameKey)) {
+      return this.send(ws, "error", { message: "You are banned from this room" });
+    }
     if (room.phase !== "lobby") return this.send(ws, "error", { message: "Could not join room. Game may have already started." });
     if (room.players.length >= MAX_PLAYERS) return this.send(ws, "error", { message: "Room is full" });
-    if (room.players.some((p) => p.name.trim().toLowerCase() === name.toLowerCase())) {
+    if (room.players.some((p) => p.name.trim().toLowerCase() === nameKey)) {
       return this.send(ws, "error", { message: "That name is already taken in this room. Choose another name." });
     }
     const token = randomId();
-    room.players.push({ id: socketId, token, name, role: null, isAlive: true, disconnected: false });
+    room.players.push({ id: socketId, token, clientId, name, role: null, isAlive: true, disconnected: false });
     this.sockets.get(ws).roomCode = code;
     this.send(ws, "room-joined", { isCreator: false, roomCode: code, rejoinToken: token, settings: room.settings, players: this.roomPlayers(room) });
     this.sendCallState(room);
@@ -555,6 +565,53 @@ export class MafiaRoom extends DurableObject {
     this.sendCallState(room);
     this.finishIfReady(room);
     this.broadcastRooms();
+  }
+
+  banPlayer(ws, socketId, data) {
+    const room = this.rooms.get(data.roomCode);
+    if (!room) return;
+    if (room.players[0]?.id !== socketId) {
+      return this.send(ws, "error", { message: "Only room creator can ban players" });
+    }
+    const targetId = data.targetPlayerId;
+    if (!targetId || targetId === socketId) return;
+    const target = room.players.find((p) => p.id === targetId);
+    if (!target) return;
+
+    room.banned = room.banned || [];
+    const key = target.name.trim().toLowerCase();
+    if (!room.banned.some((b) => (target.clientId && b.clientId === target.clientId) || b.key === key)) {
+      room.banned.push({ id: randomId(), name: target.name, key, clientId: target.clientId || null });
+    }
+
+    room.players = room.players.filter((p) => p.id !== targetId);
+    for (const [client, meta] of this.sockets) {
+      if (meta.socketId === targetId) {
+        meta.roomCode = null;
+        this.send(client, "kicked", { roomCode: data.roomCode, message: "You were banned from this room" });
+      }
+    }
+    this.broadcast(data.roomCode, "player-kicked", {
+      playerId: targetId,
+      playerName: target.name,
+      players: this.roomPlayers(room)
+    });
+    this.broadcastRoomState(data.roomCode);
+    this.sendCallState(room);
+    this.finishIfReady(room);
+    this.broadcastRooms();
+  }
+
+  unbanPlayer(ws, socketId, data) {
+    const room = this.rooms.get(data.roomCode);
+    if (!room) return;
+    if (room.players[0]?.id !== socketId) {
+      return this.send(ws, "error", { message: "Only room creator can unban players" });
+    }
+    const banId = data.banId;
+    if (!banId || !room.banned) return;
+    room.banned = room.banned.filter((b) => b.id !== banId);
+    this.broadcastRoomState(data.roomCode);
   }
 
   chatMessage(ws, socketId, data) {

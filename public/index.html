@@ -15,7 +15,7 @@
         href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&family=Josefin+Sans:wght@400;600;700&display=swap"
         rel="stylesheet">
     <link href="https://fonts.googleapis.com/icon?family=Material+Icons&display=block" rel="stylesheet">
-    <link rel="stylesheet" href="/css/styles.css?v=13">
+    <link rel="stylesheet" href="/css/styles.css?v=14">
 </head>
 
 <body data-screen="landing" data-phase="lobby">
@@ -121,6 +121,12 @@
                 </button>
             </div>
             <ul id="players-list" class="players-list"></ul>
+            <div id="banned-section" class="banned-section hidden">
+                <div class="section-head">
+                    <h3>Banned <span class="count-pill" id="banned-count">0</span></h3>
+                </div>
+                <ul id="banned-list" class="players-list"></ul>
+            </div>
             <div class="call-slot" data-call-slot="lobby"></div>
 
             </div>
@@ -418,14 +424,14 @@
 
     <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
 
-    <script src="/js/socket.js?v=13"></script>
-    <script src="/js/game.js?v=13"></script>
-    <script src="/js/ui.js?v=13"></script>
-    <script src="/js/voice.js?v=13"></script>
-    <script src="/js/relay.js?v=13"></script>
-    <script src="/js/video.js?v=13"></script>
-    <script src="/js/app.js?v=13"></script>
-    <script type="module" src="/js/settings.js?v=13"></script>
+    <script src="/js/socket.js?v=14"></script>
+    <script src="/js/game.js?v=14"></script>
+    <script src="/js/ui.js?v=14"></script>
+    <script src="/js/voice.js?v=14"></script>
+    <script src="/js/relay.js?v=14"></script>
+    <script src="/js/video.js?v=14"></script>
+    <script src="/js/app.js?v=14"></script>
+    <script type="module" src="/js/settings.js?v=14"></script>
 </body>
 
 </html>

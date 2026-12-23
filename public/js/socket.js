@@ -191,18 +191,37 @@ class SocketClient {
     }
 
     /**
+     * Persistent browser id so banned players cannot rejoin with a different name
+     */
+    getClientId() {
+        try {
+            let id = localStorage.getItem('mafia_clientId');
+            if (!id) {
+                id = (typeof crypto !== 'undefined' && crypto.randomUUID)
+                    ? crypto.randomUUID()
+                    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+                localStorage.setItem('mafia_clientId', id);
+            }
+            return id;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    /**
      * Create a room
      */
     createRoom(roomCode, playerName, isPrivate = false) {
+        const clientId = this.getClientId();
         if (!this.connected) {
             console.warn('⚠️ WebSocket not connected, connecting...');
             this.connect();
             // Wait for connection
             this.ws.onopen = () => {
-                this.send('create-room', { roomCode, playerName, isPrivate });
+                this.send('create-room', { roomCode, playerName, isPrivate, clientId });
             };
         } else {
-            this.send('create-room', { roomCode, playerName, isPrivate });
+            this.send('create-room', { roomCode, playerName, isPrivate, clientId });
         }
     }
 
@@ -210,15 +229,16 @@ class SocketClient {
      * Join a room
      */
     joinRoom(roomCode, playerName) {
+        const clientId = this.getClientId();
         if (!this.connected) {
             console.warn('⚠️ WebSocket not connected, connecting...');
             this.connect();
             // Wait for connection
             this.ws.onopen = () => {
-                this.send('join-room', { roomCode, playerName });
+                this.send('join-room', { roomCode, playerName, clientId });
             };
         } else {
-            this.send('join-room', { roomCode, playerName });
+            this.send('join-room', { roomCode, playerName, clientId });
         }
     }
 
@@ -292,6 +312,20 @@ class SocketClient {
      */
     kickPlayer(roomCode, targetPlayerId) {
         this.send('kick-player', { roomCode, targetPlayerId });
+    }
+
+    /**
+     * Ban a player from the room (room creator only)
+     */
+    banPlayer(roomCode, targetPlayerId) {
+        this.send('ban-player', { roomCode, targetPlayerId });
+    }
+
+    /**
+     * Remove a player from the room's ban list (room creator only)
+     */
+    unbanPlayer(roomCode, banId) {
+        this.send('unban-player', { roomCode, banId });
     }
 
     /**
