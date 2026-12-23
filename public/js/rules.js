@@ -57,6 +57,8 @@ export function sanitizeSettings(input) {
             result[key] = value;
         }
     }
+    // Without a timer someone must always be able to move the game on
+    if (result.noTimer && result.skipRound === 'off') result.skipRound = 'host';
     return result;
 }
 
@@ -98,7 +100,6 @@ export function checkSettings(settings, playerCount) {
     }
     if (c.detective + c.doctor >= 3) warnings.push('Three or more special roles make it hard for the mafia.');
     if (!settings.noTimer && settings.daySeconds < 60 && n >= 6) warnings.push('Under a minute is short for this many players to talk and vote.');
-    if (settings.noTimer && settings.skipRound === 'off') warnings.push('With no timer and no skip button, one player who does nothing can hold up the game.');
 
     if (c.detective === 0) notes.push('No officer: the town has only discussion to go on.');
     if (c.detective > 1) notes.push('Each officer investigates separately and sees only their own results.');

@@ -588,6 +588,7 @@ class UIManager {
         const btn = document.getElementById('skip-round-btn');
         if (!btn) return;
         const phase = gameState.phase;
+        const noTimer = !!window.roomSettings?.current?.noTimer;
         if (!skipState || (phase !== 'night' && phase !== 'day') || skipState.mode === 'off') {
             btn.classList.add('hidden');
             btn.classList.remove('is-active');
@@ -598,7 +599,7 @@ class UIManager {
                 btn.classList.add('hidden');
                 return;
             }
-            btn.textContent = phase === 'night' ? 'End the night now' : 'End the day now';
+            btn.textContent = noTimer ? `Next round (end the ${phase})` : `End the ${phase} now`;
             btn.classList.remove('hidden', 'is-active');
             return;
         }
@@ -611,7 +612,8 @@ class UIManager {
             const voted = voters.includes(gameState.playerId);
             const needed = skipState.needed || 1;
             btn.textContent = voted
-                ? `Cancel my skip vote (${voters.length} of ${needed})`
+                ? `Cancel my ${noTimer ? 'next round' : 'skip'} vote (${voters.length} of ${needed})`
+                : noTimer ? `Vote for next round (${voters.length} of ${needed})`
                 : `Vote to skip this ${phase} (${voters.length} of ${needed})`;
             btn.classList.toggle('is-active', voted);
             btn.classList.remove('hidden');

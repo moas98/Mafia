@@ -23,7 +23,7 @@ The host can change these in the waiting room. They are kept for the next game a
 
 - **Roles**: number of Mafia, Officers (Detectives) and Doctors, or automatic by player count
 - **Time**: night 20s to 3m, day 30s to 10m, or no timer (each round lasts until everyone has acted or voted)
-- **Skip round**: off, by vote (more than half of the living players), or by the host. Votes and night actions already made still count
+- **Skip round** (always on when there is no timer): off, by vote (more than half of the living players), or by the host. Votes and night actions already made still count
 - **Mafia kill**: all Mafia must agree (default), or most votes
 - **Town vote**: most votes (default), or more than half of the living players
 - **On/off**: Doctor self-protect, reveal roles on elimination, secret voting, public chat at night, eliminated players can chat, voice messages, video call

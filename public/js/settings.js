@@ -1,7 +1,7 @@
 /**
  * Lobby settings panel. The host edits; everyone else sees the same values read-only.
  */
-import { DEFAULT_SETTINGS, LIMITS, sanitizeSettings, roleCounts, checkSettings } from './rules.js?v=11';
+import { DEFAULT_SETTINGS, LIMITS, sanitizeSettings, roleCounts, checkSettings } from './rules.js?v=12';
 
 const STORAGE_KEY = 'mafia_settings';
 
@@ -14,12 +14,12 @@ const FIELDS = [
     { key: 'detectives', role: 'detective', type: 'stepper', label: 'Officers', info: 'Learn whether one player is mafia each night.' },
     { key: 'doctors', role: 'doctor', type: 'stepper', label: 'Doctors', info: 'Protect one player from the kill each night.' },
     { group: 'Time' },
-    { key: 'noTimer', type: 'toggle', label: 'No timer', info: 'Rounds last until everyone has acted or voted. Players who go offline are not waited for.' },
+    { key: 'noTimer', type: 'toggle', label: 'No timer', info: 'Rounds last until everyone has acted or voted, or the Next round button is used. Players who go offline are not waited for.' },
     { key: 'nightSeconds', type: 'stepper', label: 'Night', info: 'Can end early once every role has acted.' },
     { key: 'daySeconds', type: 'stepper', label: 'Day', info: 'Discussion and voting. Ends once everyone has voted.' },
     {
         key: 'skipRound', type: 'choice', label: 'Skip round', options: [['off', 'Off'], ['vote', 'By vote'], ['host', 'Host']],
-        info: 'Adds a button that ends the round now. Votes and night actions already made still count.'
+        info: 'Adds a button that ends the round now. Votes and night actions already made still count. Always on when there is no timer.'
     },
     { group: 'Rules' },
     {
@@ -187,7 +187,7 @@ class RoomSettings {
             } else {
                 control.buttons.forEach(({ value, button }) => {
                     button.setAttribute('aria-pressed', String(current[field.key] === value));
-                    button.disabled = !isHost;
+                    button.disabled = !isHost || (field.key === 'skipRound' && value === 'off' && current.noTimer);
                 });
             }
         }
