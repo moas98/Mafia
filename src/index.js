@@ -705,6 +705,22 @@ export class MafiaRoom extends DurableObject {
     return { id: ranked[0][0], votes: ranked[0][1], split: ranked.length > 1 };
   }
 
+  // Always pick one id: highest tally, random among tied leaders, or random from fallbackPool
+  pickTopOrRandom(targetIds, fallbackPool) {
+    const tally = {};
+    for (const id of targetIds) if (id) tally[id] = (tally[id] || 0) + 1;
+    const ranked = Object.entries(tally).sort((a, b) => b[1] - a[1]);
+    if (ranked.length) {
+      const topVotes = ranked[0][1];
+      const leaders = ranked.filter(([, count]) => count === topVotes).map(([id]) => id);
+      const id = leaders[Math.floor(Math.random() * leaders.length)];
+      return { id, votes: topVotes, tied: leaders.length > 1, random: false };
+    }
+    if (!fallbackPool.length) return null;
+    const id = fallbackPool[Math.floor(Math.random() * fallbackPool.length)];
+    return { id, votes: 0, tied: false, random: true };
+  }
+
   revealText(room, player) {
     return room.settings.revealRoles ? ` Their role: ${ROLE_NAMES[player.role]}.` : "";
   }
@@ -752,8 +768,15 @@ export class MafiaRoom extends DurableObject {
     const actionsOf = (role) => room.players
       .filter((p) => p.role === role && p.isAlive)
       .map((p) => room.nightActions[p.id]);
-    const choice = this.topChoice(actionsOf("mafia"));
-    const targetId = choice && !(room.settings.killRule === "unanimous" && choice.split) ? choice.id : null;
+    let targetId = null;
+    if (room.settings.mustEliminate) {
+      const nonMafia = room.players.filter((p) => p.isAlive && p.role !== "mafia").map((p) => p.id);
+      const picked = this.pickTopOrRandom(actionsOf("mafia"), nonMafia);
+      targetId = picked?.id || null;
+    } else {
+      const choice = this.topChoice(actionsOf("mafia"));
+      targetId = choice && !(room.settings.killRule === "unanimous" && choice.split) ? choice.id : null;
+    }
     const saved = Boolean(targetId) && actionsOf("doctor").includes(targetId);
     const victim = targetId && !saved ? room.players.find((p) => p.id === targetId && p.isAlive) : null;
     if (victim) victim.isAlive = false;
@@ -771,6 +794,9 @@ export class MafiaRoom extends DurableObject {
     if (!room || room.phase !== "day") return;
     const voter = room.players.find((p) => p.id === socketId);
     if (!voter || !voter.isAlive) return;
+    if (room.settings.mustEliminate && !data.targetId) {
+      return this.send(ws, "error", { message: "You must vote for a player" });
+    }
     if (data.targetId && !room.players.some((p) => p.id === data.targetId && p.isAlive && p.id !== socketId)) return;
 
     room.votes[socketId] = data.targetId || null;
@@ -789,15 +815,31 @@ export class MafiaRoom extends DurableObject {
     if (!room || room.phase !== "day") return;
     this.clearRoomTimer(room);
 
-    const aliveCount = room.players.filter((p) => p.isAlive).length;
-    const choice = this.topChoice(Object.values(room.votes));
-    const enough = choice && (room.settings.voteRule !== "majority" || choice.votes * 2 > aliveCount);
-    const eliminated = enough ? room.players.find((p) => p.id === choice.id && p.isAlive) : null;
-    if (eliminated) eliminated.isAlive = false;
-
+    const alivePlayers = room.players.filter((p) => p.isAlive);
+    const aliveCount = alivePlayers.length;
+    let eliminated = null;
     let message = "The vote was tied or empty. No one was eliminated.";
-    if (eliminated) message = `${eliminated.name} was voted out.${this.revealText(room, eliminated)}`;
-    else if (choice) message = "No one got more than half the votes. No one was eliminated.";
+
+    if (room.settings.mustEliminate) {
+      const picked = this.pickTopOrRandom(Object.values(room.votes), alivePlayers.map((p) => p.id));
+      eliminated = picked ? room.players.find((p) => p.id === picked.id && p.isAlive) : null;
+      if (eliminated) {
+        eliminated.isAlive = false;
+        if (picked.random) message = `No votes were cast. ${eliminated.name} was randomly eliminated.${this.revealText(room, eliminated)}`;
+        else if (picked.tied) message = `Tie broken randomly: ${eliminated.name} was voted out.${this.revealText(room, eliminated)}`;
+        else message = `${eliminated.name} was voted out.${this.revealText(room, eliminated)}`;
+      }
+    } else {
+      const choice = this.topChoice(Object.values(room.votes));
+      const enough = choice && (room.settings.voteRule !== "majority" || choice.votes * 2 > aliveCount);
+      eliminated = enough ? room.players.find((p) => p.id === choice.id && p.isAlive) : null;
+      if (eliminated) {
+        eliminated.isAlive = false;
+        message = `${eliminated.name} was voted out.${this.revealText(room, eliminated)}`;
+      } else if (choice) {
+        message = "No one got more than half the votes. No one was eliminated.";
+      }
+    }
 
     if (this.endIfWon(room, message)) return;
     this.startNight(room, `${message} Night falls.`);

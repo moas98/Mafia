@@ -18,6 +18,7 @@ export const DEFAULT_SETTINGS = {
     skipRound: 'off', // 'off' | 'vote' | 'host'
     killRule: 'unanimous', // or 'most'
     voteRule: 'most', // or 'majority'
+    mustEliminate: true,
     doctorSelf: true,
     revealRoles: false,
     hiddenVotes: false,

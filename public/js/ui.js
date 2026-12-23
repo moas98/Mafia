@@ -443,7 +443,11 @@ class UIManager {
         });
         const submitBtn = document.getElementById('submit-vote-btn');
         const target = gameState.players.find(p => p.id === targetId);
-        if (submitBtn) submitBtn.textContent = target ? `Vote out ${target.name}` : 'Skip vote';
+        const mustElim = !!roomSettings.current.mustEliminate;
+        if (submitBtn) {
+            submitBtn.textContent = target ? `Vote out ${target.name}` : (mustElim ? 'Select a player to vote out' : 'Skip vote');
+            submitBtn.disabled = !gameState.canPerformAction() || (mustElim && !target);
+        }
     }
 
     /**
@@ -813,13 +817,15 @@ class UIManager {
             return;
         }
 
-        // Add skip button
-        const skipBtn = document.createElement('button');
-        skipBtn.className = 'target-btn skip-btn';
-        skipBtn.textContent = 'Skip Vote';
-        skipBtn.dataset.targetId = '';
-        skipBtn.addEventListener('click', () => this.selectVoteTarget(null));
-        container.appendChild(skipBtn);
+        // Add skip button (only when skipping votes is allowed)
+        if (!roomSettings.current.mustEliminate) {
+            const skipBtn = document.createElement('button');
+            skipBtn.className = 'target-btn skip-btn';
+            skipBtn.textContent = 'Skip Vote';
+            skipBtn.dataset.targetId = '';
+            skipBtn.addEventListener('click', () => this.selectVoteTarget(null));
+            container.appendChild(skipBtn);
+        }
 
         // Add player buttons
         players.forEach(player => {
@@ -1089,6 +1095,7 @@ class UIManager {
         // Clear previous selection
         gameState.selectedVoteTarget = null;
         confirmBtn.disabled = true;
+        if (skipBtn) skipBtn.classList.toggle('hidden', !!roomSettings.current.mustEliminate);
 
         // Clear and render players
         playersContainer.innerHTML = '';
