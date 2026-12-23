@@ -364,8 +364,16 @@ class UIManager {
         
         if (!modal || !content) return;
 
+        const roleImageMap = {
+            citizen: '/images/citizen.jpg',
+            mafia: '/images/mafia.jpg',
+            detective: '/images/officer.jpg',
+            doctor: '/images/doctor.jpg'
+        };
+        const resolvedImage = roleImage || roleImageMap[role] || '/images/citizen.jpg';
+
         content.innerHTML = `
-            <img src="${roleImage}" alt="${role}" class="role-card-image">
+            <img src="${resolvedImage}" alt="${role}" class="role-card-image">
             <h2 class="role-card-title">${role.toUpperCase()}</h2>
         `;
 
