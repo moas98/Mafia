@@ -185,6 +185,11 @@ class App {
             uiManager.hideRoleCard();
             uiManager.hideVotingDialog();
         });
+        const privateSwitch = document.getElementById('private-room-switch');
+        privateSwitch?.addEventListener('click', () => {
+            this.privateRoom = !this.privateRoom;
+            privateSwitch.setAttribute('aria-checked', String(this.privateRoom));
+        });
         document.getElementById('player-name-create')?.addEventListener('keypress', (e) => {
             if (e.key === 'Enter') this.handleCreateRoom();
         });
@@ -927,7 +932,7 @@ class App {
                 }
                 
                 // Now create the room
-                socketClient.createRoom(roomCode, playerName);
+                socketClient.createRoom(roomCode, playerName, this.privateRoom);
             });
         } else {
             // Socket is already connected, create room immediately
@@ -939,7 +944,7 @@ class App {
                 statusEl.textContent = `Creating room ${roomCode}...`;
             }
             
-            socketClient.createRoom(roomCode, playerName);
+            socketClient.createRoom(roomCode, playerName, this.privateRoom);
         }
     }
 

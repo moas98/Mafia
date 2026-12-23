@@ -15,7 +15,7 @@
         href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&family=Josefin+Sans:wght@400;600;700&display=swap"
         rel="stylesheet">
     <link href="https://fonts.googleapis.com/icon?family=Material+Icons&display=block" rel="stylesheet">
-    <link rel="stylesheet" href="/css/styles.css?v=12">
+    <link rel="stylesheet" href="/css/styles.css?v=13">
 </head>
 
 <body data-screen="landing" data-phase="lobby">
@@ -55,6 +55,15 @@
                     <label class="field-label" for="player-name-create">Your name</label>
                     <input type="text" id="player-name-create" maxlength="20" class="input-field"
                         autocomplete="nickname" enterkeyhint="go">
+                    <div class="setting private-choice">
+                        <div class="setting-text">
+                            <span class="setting-label" id="private-room-label">Private room</span>
+                            <span class="setting-info" id="private-room-info">Hidden from Open rooms. Friends join with the
+                                code.</span>
+                        </div>
+                        <button id="private-room-switch" type="button" class="switch" role="switch" aria-checked="false"
+                            aria-labelledby="private-room-label" aria-describedby="private-room-info"></button>
+                    </div>
                     <button id="create-room-btn" type="button" class="btn btn-primary btn-block">Create room</button>
                     <div id="create-room-status" class="room-status" role="status"></div>
                 </div>
@@ -409,14 +418,14 @@
 
     <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
 
-    <script src="/js/socket.js?v=12"></script>
-    <script src="/js/game.js?v=12"></script>
-    <script src="/js/ui.js?v=12"></script>
-    <script src="/js/voice.js?v=12"></script>
-    <script src="/js/relay.js?v=12"></script>
-    <script src="/js/video.js?v=12"></script>
-    <script src="/js/app.js?v=12"></script>
-    <script type="module" src="/js/settings.js?v=12"></script>
+    <script src="/js/socket.js?v=13"></script>
+    <script src="/js/game.js?v=13"></script>
+    <script src="/js/ui.js?v=13"></script>
+    <script src="/js/voice.js?v=13"></script>
+    <script src="/js/relay.js?v=13"></script>
+    <script src="/js/video.js?v=13"></script>
+    <script src="/js/app.js?v=13"></script>
+    <script type="module" src="/js/settings.js?v=13"></script>
 </body>
 
 </html>

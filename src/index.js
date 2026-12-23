@@ -274,7 +274,7 @@ export class MafiaRoom extends DurableObject {
   }
 
   broadcastRooms() {
-    const rooms = [...this.rooms.entries()].map(([roomCode, room]) => ({
+    const rooms = [...this.rooms.entries()].filter(([, room]) => !room.settings.isPrivate).map(([roomCode, room]) => ({
       roomCode,
       phase: room.phase,
       playerCount: room.players.length,
@@ -471,7 +471,7 @@ export class MafiaRoom extends DurableObject {
       votes: {},
       skipVotes: new Set(),
       investigationResults: {},
-      settings: { ...DEFAULT_SETTINGS }
+      settings: { ...DEFAULT_SETTINGS, isPrivate: data.isPrivate === true }
     };
     this.rooms.set(code, room);
     this.sockets.get(ws).roomCode = code;
@@ -607,8 +607,10 @@ export class MafiaRoom extends DurableObject {
     if (!room) return;
     if (room.players[0]?.id !== socketId) return this.send(ws, "error", { message: "Only the host can change settings" });
     if (room.phase !== "lobby") return this.send(ws, "error", { message: "Settings can only change in the waiting room" });
+    const wasPrivate = room.settings.isPrivate;
     room.settings = sanitizeSettings(data.settings);
     this.broadcast(data.roomCode, "settings-updated", { settings: room.settings });
+    if (room.settings.isPrivate !== wasPrivate) this.broadcastRooms();
     if (!room.settings.video && room.players.some((p) => p.call)) {
       room.players.forEach((p) => { p.call = null; p.viewers = null; });
       this.sendCallState(room);

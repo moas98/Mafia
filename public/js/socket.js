@@ -193,16 +193,16 @@ class SocketClient {
     /**
      * Create a room
      */
-    createRoom(roomCode, playerName) {
+    createRoom(roomCode, playerName, isPrivate = false) {
         if (!this.connected) {
             console.warn('⚠️ WebSocket not connected, connecting...');
             this.connect();
             // Wait for connection
             this.ws.onopen = () => {
-                this.send('create-room', { roomCode, playerName });
+                this.send('create-room', { roomCode, playerName, isPrivate });
             };
         } else {
-            this.send('create-room', { roomCode, playerName });
+            this.send('create-room', { roomCode, playerName, isPrivate });
         }
     }
 

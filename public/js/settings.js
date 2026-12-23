@@ -1,7 +1,7 @@
 /**
  * Lobby settings panel. The host edits; everyone else sees the same values read-only.
  */
-import { DEFAULT_SETTINGS, LIMITS, sanitizeSettings, roleCounts, checkSettings } from './rules.js?v=12';
+import { DEFAULT_SETTINGS, LIMITS, sanitizeSettings, roleCounts, checkSettings } from './rules.js?v=13';
 
 const STORAGE_KEY = 'mafia_settings';
 
@@ -9,6 +9,8 @@ const formatTime = (s) => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m${s % 60 ? 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 const FIELDS = [
+    { group: 'Room' },
+    { key: 'isPrivate', type: 'toggle', label: 'Private room', info: 'Hidden from Open rooms. Friends join with the code.' },
     { group: 'Roles' },
     { key: 'mafia', role: 'mafia', type: 'stepper', label: 'Mafia', info: 'Choose a victim together each night.' },
     { key: 'detectives', role: 'detective', type: 'stepper', label: 'Officers', info: 'Learn whether one player is mafia each night.' },
@@ -73,7 +75,7 @@ class RoomSettings {
             group.appendChild(row);
         }
 
-        document.getElementById('settings-reset').addEventListener('click', () => this.save({ ...DEFAULT_SETTINGS }));
+        document.getElementById('settings-reset').addEventListener('click', () => this.save({ ...DEFAULT_SETTINGS, isPrivate: this.current.isPrivate }));
         // Room for everything on large screens; collapsed on phones so players stay in view
         document.getElementById('settings-panel').open = window.matchMedia('(min-width: 960px)').matches;
         this.render();
@@ -157,7 +159,8 @@ class RoomSettings {
     restoreSaved() {
         try {
             const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
-            if (saved) this.save(saved);
+            // Private or not was just chosen on the create form
+            if (saved) this.save({ ...saved, isPrivate: this.current.isPrivate });
         } catch (e) { /* nothing usable saved */ }
     }
 
@@ -200,6 +203,7 @@ class RoomSettings {
             ? (current.autoRoles ? 'Roles adjust to the number of players. Change one to set them yourself.' : 'You are setting the roles yourself.')
             : 'Only the host can change these.';
         document.getElementById('settings-summary').textContent = [
+            ...(current.isPrivate ? ['private'] : []),
             `${counts.mafia} mafia`,
             plural(counts.detective, 'officer'),
             plural(counts.doctor, 'doctor'),

@@ -709,6 +709,10 @@ body[data-screen='game'] .footer {
     flex-wrap: wrap;
 }
 
+.private-choice {
+    margin-bottom: 12px;
+}
+
 .setting-text {
     flex: 1 1 170px;
     min-width: 0;

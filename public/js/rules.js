@@ -8,6 +8,7 @@ export const MAX_PLAYERS = 10;
 export const ROLE_NAMES = { mafia: 'Mafia', detective: 'Officer', doctor: 'Doctor', citizen: 'Citizen' };
 
 export const DEFAULT_SETTINGS = {
+    isPrivate: false, // not listed under Open rooms; the code still works
     autoRoles: true,
     mafia: 1,
     detectives: 1,
