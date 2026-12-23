@@ -5,7 +5,8 @@
   "main": "server/index.js",
   "scripts": {
     "start": "node server/index.js",
-    "dev": "nodemon server/index.js",
+    "dev": "npx wrangler dev",
+    "dev:node": "nodemon server/index.js",
     "build": "node build.js",
     "test": "node --test test/websocket.test.js"
   },
