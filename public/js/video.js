@@ -14,8 +14,22 @@ class VideoCall {
         this.camTrack = null;
         this.micOn = false;
         this.camOn = false;
-        // Free public servers that tell a browser its own public address
-        this.iceServers = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
+        // Free STUN + free Open Relay TURN fallback so mobile phones on 4G/5G or strict NATs can connect
+        this.iceServers = [
+            { urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
+            {
+                urls: [
+                    'turn:openrelay.metered.ca:80',
+                    'turn:openrelay.metered.ca:443',
+                    'turn:openrelay.metered.ca:443?transport=tcp'
+                ],
+                username: 'openrelayproject',
+                credential: 'openrelayproject'
+            }
+        ];
+
+        // Resume remote audio/video on any tap if mobile autoplay paused it
+        document.addEventListener('pointerdown', () => this.resumePlayback(), { passive: true });
 
         const on = (id, handler) => document.getElementById(id).addEventListener('click', handler);
         on('call-join', () => this.join());
@@ -200,7 +214,8 @@ class VideoCall {
 
         pc.onicecandidate = ({ candidate }) => { if (candidate) this.signal(peer, { candidate }); };
         pc.ontrack = ({ track }) => {
-            peer.stream.addTrack(track);
+            // Create a fresh MediaStream so iOS Safari / mobile Chrome always attach newly arrived tracks
+            peer.stream = new MediaStream([...peer.stream.getTracks().filter(t => t.kind !== track.kind), track]);
             this.refresh();
         };
         pc.onconnectionstatechange = () => {
@@ -223,8 +238,11 @@ class VideoCall {
         // once; muting and night pauses then only swap tracks, with nothing to renegotiate.
         peer.caller = gameState.playerId < member.id;
         if (peer.caller) {
-            peer.senders.mic = pc.addTransceiver('audio', { direction: 'sendrecv' }).sender;
-            peer.senders.cam = pc.addTransceiver('video', { direction: 'sendrecv' }).sender;
+            const allowed = !this.blockedReason(gameState.playerId);
+            const mic = allowed && this.micOn ? this.micTrack : null;
+            const cam = allowed && this.camOn ? this.camTrack : null;
+            peer.senders.mic = pc.addTransceiver(mic || 'audio', { direction: 'sendrecv' }).sender;
+            peer.senders.cam = pc.addTransceiver(cam || 'video', { direction: 'sendrecv' }).sender;
             this.offer(peer);
         }
     }
@@ -321,6 +339,9 @@ class VideoCall {
         const video = document.createElement('video');
         video.autoplay = true;
         video.playsInline = true;
+        video.setAttribute('autoplay', '');
+        video.setAttribute('playsinline', '');
+        video.setAttribute('webkit-playsinline', '');
         if (id === gameState.playerId) {
             el.classList.add('is-me');
             video.muted = true;
@@ -418,6 +439,12 @@ class VideoCall {
             tile.text.textContent = isMe ? 'You' : connected ? member.name : peer?.failed ? `${member.name}: no connection` : 'Connecting';
             tile.icon.textContent = blocked === 'night' ? 'bedtime' : blocked ? 'visibility' : mic ? '' : 'mic_off';
             tile.el.title = member.name;
+        }
+    }
+
+    resumePlayback() {
+        for (const tile of this.tiles.values()) {
+            if (tile.video.srcObject && tile.video.paused) tile.video.play().catch(() => {});
         }
     }
 
