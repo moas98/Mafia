@@ -14,3 +14,6 @@ class_name = "MafiaRoom"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["MafiaRoom"]
+
+[version_metadata]
+binding = "VERSION"

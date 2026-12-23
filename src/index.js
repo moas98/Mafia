@@ -910,7 +910,9 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/ws") {
-      const id = env.MAFIA_DO.idFromName("global");
+      // One room server per deployed version. A running one can keep its old code for minutes
+      // after a deploy, and would then reject messages from the new page.
+      const id = env.MAFIA_DO.idFromName(`global-${env.VERSION?.id || "dev"}`);
       return env.MAFIA_DO.get(id).fetch(request);
     }
     if (url.pathname === "/health") {
