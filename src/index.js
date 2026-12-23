@@ -5,6 +5,9 @@ const MAX_AUDIO_CHARS = 700000;
 const AUDIO_PATTERN = /^data:audio\/(mp4|webm|ogg|aac|mpeg|wav|3gpp|x-m4a)(;[^;,]+)*;base64,[A-Za-z0-9+/]+={0,2}$/;
 // Connection details for one video link; far above what browsers produce
 const MAX_SIGNAL_CHARS = 30000;
+// One small picture or a fraction of a second of sound, base64 encoded
+const MAX_FRAME_CHARS = 60000;
+const FRAME_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
 import {
   DEFAULT_SETTINGS, MAX_PLAYERS, MIN_PLAYERS, ROLE_NAMES, checkSettings, roleCounts, sanitizeSettings
 } from "../public/js/rules.js";
@@ -122,8 +125,9 @@ export class MafiaRoom extends DurableObject {
     };
   }
 
-  // Video call: media goes directly between browsers. The server only keeps the
-  // list of who is in the call and passes connection details between two members.
+  // Video call: media goes directly between browsers. The server keeps the list of who
+  // is in the call and passes connection details between two members. Only when two
+  // browsers cannot reach each other does it carry their pictures and sound (relayFrame).
   sendCallState(room) {
     this.broadcast(room.code, "call-state", {
       members: room.players.filter((p) => p.call).map((p) => ({ id: p.id, name: p.name, ...p.call }))
@@ -133,7 +137,37 @@ export class MafiaRoom extends DurableObject {
   leaveCall(room, player) {
     if (!player?.call) return;
     player.call = null;
+    player.viewers = null;
     this.sendCallState(room);
+  }
+
+  // Same rules as the public chat, enforced here so a modified page cannot get around them
+  maySpeak(room, player) {
+    if (room.phase !== "night" && room.phase !== "day") return true;
+    if (!player.isAlive && !room.settings.deadChat) return false;
+    return room.phase === "day" || room.settings.nightChat;
+  }
+
+  // Pass one picture or piece of sound to the members who cannot connect directly
+  relayFrame(room, player, data) {
+    if (!["video", "audio"].includes(data.kind) || typeof data.data !== "string") return;
+    if (data.data.length > MAX_FRAME_CHARS || !FRAME_PATTERN.test(data.data)) return;
+    const second = Math.floor(Date.now() / 1000);
+    if (player.frameSecond !== second) Object.assign(player, { frameSecond: second, frameCount: 0 });
+    if (++player.frameCount > 25 || !this.maySpeak(room, player)) return;
+
+    for (const [id, viewer] of player.viewers || []) {
+      const target = room.players.find((p) => p.id === id);
+      if (target?.call?.callId !== viewer.callId) {
+        player.viewers.delete(id);
+        continue;
+      }
+      // This viewer's connection is behind: skip pictures, keep the sound
+      if (data.kind === "video" && viewer.sent - viewer.got > 30) continue;
+      viewer.sent++;
+      this.sendToPlayer(id, "call-frame", { from: player.id, fromCall: player.call.callId, kind: data.kind, data: data.data });
+    }
+    if (!player.viewers?.size) this.sendToPlayer(player.id, "call-relay", { on: false });
   }
 
   callEvent(ws, socketId, eventName, data) {
@@ -146,6 +180,7 @@ export class MafiaRoom extends DurableObject {
     if (eventName === "call-join") {
       // A new id per join, so others can tell a fresh connection from the old one
       player.call = { callId: randomId(), mic: data.mic === true, cam: data.cam === true };
+      player.viewers = new Map();
       this.sendCallState(room);
     } else if (eventName === "call-media" && player.call) {
       player.call.mic = data.mic === true;
@@ -155,6 +190,17 @@ export class MafiaRoom extends DurableObject {
       const target = room.players.find((p) => p.id === data.to && p.call?.callId === data.toCall);
       if (!target || target === player || typeof data.signal !== "string" || data.signal.length > MAX_SIGNAL_CHARS) return;
       this.sendToPlayer(target.id, "call-signal", { from: player.id, fromCall: player.call.callId, signal: data.signal });
+    } else if (eventName === "call-relay" && player.call) {
+      const target = room.players.find((p) => p.id === data.to && p.call?.callId === data.toCall);
+      if (!target || target === player) return;
+      if (data.on === true) target.viewers.set(player.id, { callId: player.call.callId, sent: 0, got: 0 });
+      else target.viewers.delete(player.id);
+      this.sendToPlayer(target.id, "call-relay", { on: target.viewers.size > 0 });
+    } else if (eventName === "call-got" && player.call) {
+      const viewer = room.players.find((p) => p.id === data.to)?.viewers?.get(player.id);
+      if (viewer && Number.isFinite(data.count)) viewer.got = data.count;
+    } else if (eventName === "call-frame" && player.call) {
+      this.relayFrame(room, player, data);
     }
   }
 
@@ -334,6 +380,7 @@ export class MafiaRoom extends DurableObject {
       nightCanFinish: room.phase === "night" && this.allRolesActed(room)
     });
     player.call = null;
+    player.viewers = null;
     this.broadcastRoomState(code);
     this.sendCallState(room);
     if (room.phase === "ended" && room.result) {
@@ -398,6 +445,9 @@ export class MafiaRoom extends DurableObject {
       case "call-join":
       case "call-leave":
       case "call-media":
+      case "call-relay":
+      case "call-got":
+      case "call-frame":
       case "call-signal": this.callEvent(ws, socketId, eventName, data); break;
       case "request-room-state": this.requestRoomState(ws, socketId, data.roomCode); break;
       default: this.send(ws, "error", { message: `Unknown event: ${eventName}` });
@@ -560,7 +610,7 @@ export class MafiaRoom extends DurableObject {
     room.settings = sanitizeSettings(data.settings);
     this.broadcast(data.roomCode, "settings-updated", { settings: room.settings });
     if (!room.settings.video && room.players.some((p) => p.call)) {
-      room.players.forEach((p) => { p.call = null; });
+      room.players.forEach((p) => { p.call = null; p.viewers = null; });
       this.sendCallState(room);
     }
   }

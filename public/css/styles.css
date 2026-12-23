@@ -1171,7 +1171,7 @@ body[data-screen='game'] .footer {
 .call-dock {
     display: grid;
     gap: 10px;
-    margin-top: 14px;
+    margin: 14px 0 18px;
 }
 
 #game-screen .call-dock {
@@ -1227,7 +1227,7 @@ body[data-screen='game'] .footer {
     box-shadow: 0 0 0 2px var(--green-text);
 }
 
-.call-tile video {
+.call-tile :is(video, img) {
     position: absolute;
     inset: 0;
     width: 100%;
@@ -1239,7 +1239,9 @@ body[data-screen='game'] .footer {
     transform: scaleX(-1);
 }
 
-.call-tile:not(.has-video) video {
+.call-tile:not(.has-video) :is(video, img),
+.call-tile.is-relayed video,
+.call-tile:not(.is-relayed) img {
     visibility: hidden;
 }
 
@@ -2073,6 +2075,36 @@ body[data-screen='game'] .footer {
 }
 
 /* ---------- Very small phones ---------- */
+/* Phones: the player's name gets its own line under the day/night label */
+@media (max-width: 719px) and (min-height: 481px) {
+    .game-header {
+        padding-bottom: 42px;
+    }
+
+    .game-header .player-badge-compact {
+        position: absolute;
+        bottom: 8px;
+        left: 50%;
+        max-width: calc(100% - 24px);
+        transform: translateX(-50%);
+    }
+
+    .moderator-container {
+        top: calc(104px + var(--safe-t));
+    }
+}
+
+/* Small phones on their side: no height to spare, so only the initial */
+@media (max-width: 719px) and (max-height: 480px) {
+    .game-header .player-badge-compact {
+        padding: 3px;
+    }
+
+    .game-header .player-badge-text {
+        display: none;
+    }
+}
+
 @media (max-width: 400px) {
 
     .room-code-small,

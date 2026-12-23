@@ -1,6 +1,7 @@
 /**
  * Video call: every browser connects directly to every other one (WebRTC), so no
- * paid video service is involved. The game socket only introduces players to each other.
+ * paid video service is involved. The game socket introduces players to each other, and
+ * carries the call itself only for pairs whose networks block a direct link (relay.js).
  */
 class VideoCall {
     constructor() {
@@ -14,22 +15,20 @@ class VideoCall {
         this.camTrack = null;
         this.micOn = false;
         this.camOn = false;
-        // Free STUN + free Open Relay TURN fallback so mobile phones on 4G/5G or strict NATs can connect
-        this.iceServers = [
-            { urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
-            {
-                urls: [
-                    'turn:openrelay.metered.ca:80',
-                    'turn:openrelay.metered.ca:443',
-                    'turn:openrelay.metered.ca:443?transport=tcp'
-                ],
-                username: 'openrelayproject',
-                credential: 'openrelayproject'
-            }
-        ];
+        // Free public servers that tell a browser its own public address
+        this.iceServers = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
+        this.relay = new MediaRelay(() => {
+            const allowed = this.joined && !this.blockedReason(gameState.playerId);
+            return {
+                mic: allowed && this.micOn ? this.micTrack : null,
+                cam: allowed && this.camOn ? this.camTrack : null,
+                video: this.tiles.get(gameState.playerId)?.video
+            };
+        });
 
-        // Resume remote audio/video on any tap if mobile autoplay paused it
-        document.addEventListener('pointerdown', () => this.resumePlayback(), { passive: true });
+        // Phones can pause sound and video until the next tap
+        document.addEventListener('click', () => this.resumePlayback());
+        document.addEventListener('touchend', () => this.resumePlayback(), { passive: true });
 
         const on = (id, handler) => document.getElementById(id).addEventListener('click', handler);
         on('call-join', () => this.join());
@@ -69,6 +68,7 @@ class VideoCall {
             return;
         }
         this.joining = true;
+        this.relay.unlock(); // before anything async, while this still counts as a tap
         this.refresh();
         const roomCode = gameState.roomCode;
 
@@ -83,6 +83,7 @@ class VideoCall {
         // Left the room, or the host closed the call, while the permission prompt was open
         if (gameState.roomCode !== roomCode || !roomSettings.current.video) {
             stream?.getTracks().forEach(track => track.stop());
+            this.relay.close();
             this.refresh();
             return;
         }
@@ -109,6 +110,7 @@ class VideoCall {
         this.joined = false;
         this.callId = null;
         clearInterval(this.levelTimer);
+        this.relay.close();
         this.closePeers();
         this.stopMedia();
     }
@@ -117,6 +119,7 @@ class VideoCall {
     reconnect() {
         if (!this.joined) return;
         this.callId = null;
+        this.relay.setSending(false);
         this.closePeers();
         socketClient.send('call-join', { roomCode: gameState.roomCode, mic: this.micOn, cam: this.camOn });
     }
@@ -230,25 +233,27 @@ class VideoCall {
         };
         const onStateChange = () => {
             if (this.peers.get(member.id) !== peer) return;
-            const state = pc.connectionState || pc.iceConnectionState;
-            const ice = pc.iceConnectionState;
-            if (state === 'connected' || ice === 'connected' || ice === 'completed') {
-                peer.connected = true;
+            const state = pc.connectionState || pc.iceConnectionState; // older browsers only have the second
+            if (state === peer.state) return;
+            peer.state = state;
+            peer.connected = state === 'connected' || state === 'completed';
+            clearTimeout(peer.relayTimer);
+            if (peer.connected) {
                 peer.retries = 0;
-                peer.failed = false;
-            } else if (state === 'failed' || ice === 'failed') {
-                peer.connected = false;
-                if (peer.caller && peer.retries < 3) {
+                this.setRelay(peer, false);
+            } else {
+                // Give the direct link a moment, then go through the server while it keeps trying
+                peer.relayTimer = setTimeout(() => this.setRelay(peer, true), state === 'failed' ? 0 : 4000);
+                if (state === 'failed' && peer.caller && peer.retries < 3) {
                     peer.retries++;
                     this.offer(peer, { iceRestart: true });
-                } else {
-                    peer.failed = true;
                 }
             }
             this.refresh();
         };
         pc.onconnectionstatechange = onStateChange;
         pc.oniceconnectionstatechange = onStateChange;
+        peer.relayTimer = setTimeout(() => this.setRelay(peer, true), 4000);
 
         // One fixed side calls, so two offers never collide. Both directions are set up
         // once; muting and night pauses then only swap tracks, with nothing to renegotiate.
@@ -261,6 +266,36 @@ class VideoCall {
             peer.senders.cam = pc.addTransceiver(cam || 'video', { direction: 'sendrecv' }).sender;
             this.offer(peer);
         }
+    }
+
+    /** Ask the server to pass on (or stop passing on) this player's picture and sound */
+    setRelay(peer, on) {
+        if (!!peer.relayed === on || this.peers.get(peer.id) !== peer) return;
+        peer.relayed = on;
+        peer.received = 0;
+        peer.picture = null;
+        socketClient.send('call-relay', { roomCode: gameState.roomCode, to: peer.id, toCall: peer.callId, on });
+        this.refresh();
+    }
+
+    onFrame({ from, fromCall, kind, data }) {
+        const peer = this.peers.get(from);
+        const tile = this.tiles.get(from);
+        if (!peer?.relayed || !tile || peer.callId !== fromCall) return;
+        // Tells the server how far behind we are, so a slow phone gets fewer pictures
+        if (++peer.received % 10 === 0) {
+            socketClient.send('call-got', { roomCode: gameState.roomCode, to: from, count: peer.received });
+        }
+        if (this.blockedReason(from)) return;
+        if (kind === 'audio') {
+            peer.level = this.relay.play(peer, data);
+            peer.levelAt = Date.now();
+            return;
+        }
+        const first = !peer.picture;
+        peer.picture = data;
+        tile.image.src = `data:image/jpeg;base64,${data}`;
+        if (first) this.refresh();
     }
 
     /** Run steps for one connection strictly in order */
@@ -314,6 +349,7 @@ class VideoCall {
         const peer = this.peers.get(id);
         if (!peer) return;
         this.peers.delete(id);
+        clearTimeout(peer.relayTimer);
         peer.pc.close();
     }
 
@@ -335,7 +371,7 @@ class VideoCall {
             const { senders } = peer;
             if (senders.mic && senders.mic.track !== mic) senders.mic.replaceTrack(mic).catch(() => {});
             if (senders.cam && senders.cam.track !== cam) senders.cam.replaceTrack(cam).catch(() => {});
-            if (senders.cam && peer.maxBitrate !== maxBitrate && peer.pc.connectionState === 'connected') {
+            if (senders.cam && peer.maxBitrate !== maxBitrate && peer.connected) {
                 const params = senders.cam.getParameters();
                 if (params.encodings?.length) {
                     Object.assign(params.encodings[0], { maxBitrate, scaleResolutionDownBy: scale });
@@ -369,6 +405,8 @@ class VideoCall {
             el.classList.add('is-me');
             video.muted = true;
         }
+        const image = document.createElement('img');
+        image.alt = '';
         const label = document.createElement('div');
         label.className = 'call-tile-label';
         const text = document.createElement('span');
@@ -376,8 +414,8 @@ class VideoCall {
         icon.className = 'material-icons';
         icon.setAttribute('aria-hidden', 'true');
         label.append(text, icon);
-        el.append(video, uiManager.createAvatar(name), label);
-        return { el, video, text, icon };
+        el.append(video, image, uiManager.createAvatar(name), label);
+        return { el, video, image, text, icon };
     }
 
     refresh() {
@@ -444,7 +482,10 @@ class VideoCall {
             const blocked = this.blockedReason(member.id);
             const mic = isMe ? this.micOn : member.mic;
             const cam = isMe ? this.camOn : member.cam;
-            const connected = isMe || peer?.connected || peer?.pc.connectionState === 'connected' || peer?.pc.iceConnectionState === 'connected' || peer?.pc.iceConnectionState === 'completed';
+            const relayed = !isMe && !!peer?.relayed;
+            const showing = isMe || peer?.connected || (relayed && !!peer.picture);
+            // Switching the camera off must not leave the last picture behind
+            if (relayed && (!cam || blocked)) peer.picture = null;
 
             if (isMe) {
                 if (tile.track !== this.camTrack) {
@@ -458,14 +499,17 @@ class VideoCall {
             }
             if ((moved || tile.video.paused) && tile.video.srcObject) tile.video.play().catch(() => {});
 
-            tile.el.classList.toggle('has-video', cam && !blocked && connected);
-            tile.text.textContent = isMe ? 'You' : connected ? member.name : peer?.failed ? `${member.name}: no connection` : 'Connecting';
+            tile.el.classList.toggle('has-video', cam && !blocked && showing);
+            tile.el.classList.toggle('is-relayed', relayed);
+            tile.text.textContent = isMe ? 'You' : peer?.connected || relayed ? member.name : 'Connecting';
             tile.icon.textContent = blocked === 'night' ? 'bedtime' : blocked ? 'visibility' : mic ? '' : 'mic_off';
             tile.el.title = member.name;
         }
     }
 
     resumePlayback() {
+        if (!this.joined) return;
+        this.relay.unlock();
         for (const tile of this.tiles.values()) {
             if (tile.video.srcObject && tile.video.paused) tile.video.play().catch(() => {});
         }
@@ -473,8 +517,11 @@ class VideoCall {
 
     updateSpeaking() {
         for (const [id, tile] of this.tiles) {
-            const receiver = this.peers.get(id)?.pc.getReceivers().find(r => r.track.kind === 'audio');
-            const level = receiver?.getSynchronizationSources?.()[0]?.audioLevel || 0;
+            const peer = this.peers.get(id);
+            const receiver = peer?.pc.getReceivers().find(r => r.track.kind === 'audio');
+            const level = peer?.relayed
+                ? (Date.now() - (peer.levelAt || 0) < 400 ? peer.level : 0)
+                : receiver?.getSynchronizationSources?.()[0]?.audioLevel || 0;
             tile.el.classList.toggle('speaking', level > 0.02 && !tile.video.muted);
         }
     }

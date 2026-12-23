@@ -622,6 +622,8 @@ class App {
 
         socketClient.on('call-state', (data) => videoCall.onState(data.members));
         socketClient.on('call-signal', (data) => videoCall.onSignal(data));
+        socketClient.on('call-relay', (data) => videoCall.relay.setSending(videoCall.joined && data.on === true));
+        socketClient.on('call-frame', (data) => videoCall.onFrame(data));
 
         socketClient.on('settings-updated', (data) => {
             // The host already shows its own newest change; an echo could undo a quick second tap

@@ -43,6 +43,11 @@ class SocketClient {
 
             this.ws.onmessage = (event) => {
                 try {
+                    // Relayed video arrives many times a second: too much to log
+                    if (event.data.startsWith('{"event":"call-frame"')) {
+                        this.handleMessage('call-frame', JSON.parse(event.data).data);
+                        return;
+                    }
                     console.log('event.data', event.data.slice(0, 500)); // keep it so can know what the event is
                     const message = JSON.parse(event.data);
                     console.log(`📥 Received: ${message.event}`, message.data);
@@ -97,6 +102,17 @@ class SocketClient {
                 }
             });
         }
+    }
+
+    /** Bytes still waiting to be uploaded */
+    backlog() {
+        return this.ws ? this.ws.bufferedAmount : 0;
+    }
+
+    /** Relayed video or sound: worthless when late, so it is never queued or logged */
+    sendMedia(frame) {
+        if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !gameState.roomCode) return;
+        this.ws.send('call-frame@@@' + JSON.stringify({ roomCode: gameState.roomCode, ...frame }));
     }
 
     /**
