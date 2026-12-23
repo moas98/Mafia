@@ -57,7 +57,11 @@ class VoiceMessages {
 
         try {
             const mimeType = this.pickType();
-            session.recorder = new MediaRecorder(session.stream, { ...(mimeType && { mimeType }), audioBitsPerSecond: 32000 });
+            try {
+                session.recorder = new MediaRecorder(session.stream, { ...(mimeType && { mimeType }), audioBitsPerSecond: 32000 });
+            } catch (e) {
+                session.recorder = new MediaRecorder(session.stream);
+            }
             session.recorder.ondataavailable = (e) => { if (e.data.size) session.chunks.push(e.data); };
             session.recorder.onstop = () => this.finish(session);
             session.recorder.start();

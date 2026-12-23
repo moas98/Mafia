@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 
 // About 30 seconds of speech, base64 encoded, with headroom
 const MAX_AUDIO_CHARS = 700000;
-const AUDIO_PATTERN = /^data:audio\/(mp4|webm|ogg);base64,[A-Za-z0-9+/]+={0,2}$/;
+const AUDIO_PATTERN = /^data:audio\/(mp4|webm|ogg|aac|mpeg|wav|3gpp|x-m4a)(;[^;,]+)*;base64,[A-Za-z0-9+/]+={0,2}$/;
 // Connection details for one video link; far above what browsers produce
 const MAX_SIGNAL_CHARS = 30000;
 import {

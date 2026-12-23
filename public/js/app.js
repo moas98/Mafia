@@ -202,8 +202,17 @@ class App {
         });
 
         const help = document.getElementById('help-dialog');
-        document.getElementById('help-btn')?.addEventListener('click', () => help.showModal());
-        help?.addEventListener('click', (e) => { if (e.target === help) help.close(); });
+        document.getElementById('help-btn')?.addEventListener('click', () => {
+            if (!help) return;
+            if (typeof help.showModal === 'function') help.showModal();
+            else help.setAttribute('open', '');
+        });
+        help?.addEventListener('click', (e) => {
+            if (e.target === help) {
+                if (typeof help.close === 'function') help.close();
+                else help.removeAttribute('open');
+            }
+        });
     }
 
     /**

@@ -46,16 +46,25 @@ class VideoCall {
 
     // ---------- Joining and leaving ----------
 
-    getMedia(kinds) {
-        return navigator.mediaDevices.getUserMedia({
+    async getMedia(kinds) {
+        const constraints = {
             audio: kinds.includes('mic') && { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
             video: kinds.includes('cam') && { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: 20, max: 24 } }
-        });
+        };
+        try {
+            return await navigator.mediaDevices.getUserMedia(constraints);
+        } catch (err) {
+            if (err.name === 'OverconstrainedError' || err.name === 'ConstraintNotSatisfiedError' || err.name === 'TypeError') {
+                return navigator.mediaDevices.getUserMedia({ audio: kinds.includes('mic'), video: kinds.includes('cam') });
+            }
+            throw err;
+        }
     }
 
     async join() {
         if (this.joined || this.joining || !gameState.roomCode) return;
-        if (!window.RTCPeerConnection || !navigator.mediaDevices?.getUserMedia) {
+        const PeerConnection = window.RTCPeerConnection || window.webkitRTCPeerConnection || window.mozRTCPeerConnection;
+        if (!PeerConnection || !navigator.mediaDevices?.getUserMedia) {
             uiManager.toast('This browser does not support video calls', 'error', 5000);
             return;
         }
@@ -208,8 +217,9 @@ class VideoCall {
     }
 
     openPeer(member) {
-        const pc = new RTCPeerConnection({ iceServers: this.iceServers });
-        const peer = { pc, id: member.id, callId: member.callId, queue: Promise.resolve(), stream: new MediaStream(), senders: {}, retries: 0 };
+        const PeerConnection = window.RTCPeerConnection || window.webkitRTCPeerConnection || window.mozRTCPeerConnection;
+        const pc = new PeerConnection({ iceServers: this.iceServers });
+        const peer = { pc, id: member.id, callId: member.callId, queue: Promise.resolve(), stream: new MediaStream(), senders: {}, pendingIce: [], retries: 0 };
         this.peers.set(member.id, peer);
 
         pc.onicecandidate = ({ candidate }) => { if (candidate) this.signal(peer, { candidate }); };
@@ -218,12 +228,16 @@ class VideoCall {
             peer.stream = new MediaStream([...peer.stream.getTracks().filter(t => t.kind !== track.kind), track]);
             this.refresh();
         };
-        pc.onconnectionstatechange = () => {
+        const onStateChange = () => {
             if (this.peers.get(member.id) !== peer) return;
-            if (pc.connectionState === 'connected') {
+            const state = pc.connectionState || pc.iceConnectionState;
+            const ice = pc.iceConnectionState;
+            if (state === 'connected' || ice === 'connected' || ice === 'completed') {
+                peer.connected = true;
                 peer.retries = 0;
                 peer.failed = false;
-            } else if (pc.connectionState === 'failed') {
+            } else if (state === 'failed' || ice === 'failed') {
+                peer.connected = false;
                 if (peer.caller && peer.retries < 3) {
                     peer.retries++;
                     this.offer(peer, { iceRestart: true });
@@ -233,6 +247,8 @@ class VideoCall {
             }
             this.refresh();
         };
+        pc.onconnectionstatechange = onStateChange;
+        pc.oniceconnectionstatechange = onStateChange;
 
         // One fixed side calls, so two offers never collide. Both directions are set up
         // once; muting and night pauses then only swap tracks, with nothing to renegotiate.
@@ -273,9 +289,16 @@ class VideoCall {
         this.enqueue(peer, async () => {
             const { pc } = peer;
             const { description, candidate } = JSON.parse(signal);
-            if (candidate) return pc.addIceCandidate(candidate);
+            if (candidate) {
+                if (pc.remoteDescription) return pc.addIceCandidate(candidate).catch(() => {});
+                peer.pendingIce.push(candidate);
+                return;
+            }
             if (!description) return;
             await pc.setRemoteDescription(description);
+            while (peer.pendingIce.length) {
+                await pc.addIceCandidate(peer.pendingIce.shift()).catch(() => {});
+            }
             if (description.type !== 'offer') return;
             for (const transceiver of pc.getTransceivers()) {
                 transceiver.direction = 'sendrecv';
@@ -421,7 +444,7 @@ class VideoCall {
             const blocked = this.blockedReason(member.id);
             const mic = isMe ? this.micOn : member.mic;
             const cam = isMe ? this.camOn : member.cam;
-            const connected = isMe || peer?.pc.connectionState === 'connected';
+            const connected = isMe || peer?.connected || peer?.pc.connectionState === 'connected' || peer?.pc.iceConnectionState === 'connected' || peer?.pc.iceConnectionState === 'completed';
 
             if (isMe) {
                 if (tile.track !== this.camTrack) {
