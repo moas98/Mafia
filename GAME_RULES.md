@@ -17,6 +17,21 @@ Mafia is a social deduction game where players are divided into two teams: **Cit
    - Special roles (Detective, Doctor) are assigned based on player count
    - Remaining players are Citizens
 
+## Room Settings (host)
+
+The host can change these in the waiting room. They are kept for the next game and remembered on the host's device.
+
+- **Roles**: number of Mafia, Officers (Detectives) and Doctors, or automatic by player count
+- **Time**: night 20s to 3m, day 30s to 10m, or no timer (each round lasts until everyone has acted or voted)
+- **Skip round**: off, by vote (more than half of the living players), or by the host. Votes and night actions already made still count
+- **Mafia kill**: all Mafia must agree (default), or most votes
+- **Town vote**: most votes (default), or more than half of the living players
+- **On/off**: Doctor self-protect, reveal roles on elimination, secret voting, public chat at night, eliminated players can chat, voice messages, video call
+
+In the video call, cameras and microphones pause at night and for eliminated players, unless the host allows night chat or chat for eliminated players.
+
+The game will not start if there are more roles than players, or enough Mafia to win immediately.
+
 ## Roles
 
 ### Citizen
@@ -51,7 +66,7 @@ Mafia is a social deduction game where players are divided into two teams: **Cit
 - **Mafia**: 
   - Discuss in private Mafia chat
   - Vote to eliminate one player
-  - Majority vote determines the target
+  - By default every Mafia vote must match; the host can switch this to most votes
 - **Detective**: 
   - Choose one player to investigate
   - Receive result: "is Mafia" or "is not Mafia"
@@ -74,8 +89,8 @@ Mafia is a social deduction game where players are divided into two teams: **Cit
 - **Voting**: 
   - Choose a player to vote out (or **Skip Vote**), then click **Submit Vote**
   - When **all alive players** have submitted their vote, the day phase **ends immediately** (no need to wait for the timer)
-  - Majority vote required (more than half of alive players) to eliminate someone
-  - Player with most votes is eliminated; if no majority, no one is eliminated
+  - The player with the most votes is eliminated; a tie eliminates no one
+  - The host can require more than half of the living players instead
 
 ## Devices & Responsive Play
 
@@ -138,7 +153,7 @@ Mafia is a social deduction game where players are divided into two teams: **Cit
 2. **Voting Rules**:
    - Each player can vote once per day phase
    - You can change your vote before phase ends
-   - Majority vote is required for elimination
+   - The host chooses between most votes and more than half
 
 3. **Night Actions**:
    - Each role can perform one action per night
@@ -160,7 +175,7 @@ Mafia is a social deduction game where players are divided into two teams: **Cit
 - **Connection**: Requires stable internet connection
 - **Browser**: Works best on modern browsers (Chrome, Firefox, Safari, Edge)
 - **Mobile**: Fully responsive, can be played on phones
-- **Reconnection**: If disconnected, you may rejoin if game hasn't started
+- **Reconnection**: If disconnected, reopen the same tab to return to your seat, even mid-game
 
 ## Tips for Best Experience
 

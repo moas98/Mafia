@@ -4,7 +4,8 @@ compatibility_date = "2026-12-20"
 
 [assets]
 directory = "./public"
-not_found_handling = "single-page-application"
+binding = "ASSETS"
+not_found_handling = "none"
 
 [[durable_objects.bindings]]
 name = "MAFIA_DO"

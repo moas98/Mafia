@@ -14,13 +14,17 @@ export const DEFAULT_SETTINGS = {
     doctors: 1,
     nightSeconds: 60,
     daySeconds: 120,
+    noTimer: false,
+    skipRound: 'off', // 'off' | 'vote' | 'host'
     killRule: 'unanimous', // or 'most'
     voteRule: 'most', // or 'majority'
     doctorSelf: true,
     revealRoles: false,
     hiddenVotes: false,
     nightChat: false,
-    deadChat: false
+    deadChat: false,
+    voice: true,
+    video: true
 };
 
 export const LIMITS = {
@@ -31,7 +35,11 @@ export const LIMITS = {
     daySeconds: { min: 30, max: 600, step: 30 }
 };
 
-const CHOICES = { killRule: ['unanimous', 'most'], voteRule: ['most', 'majority'] };
+const CHOICES = {
+    killRule: ['unanimous', 'most'],
+    voteRule: ['most', 'majority'],
+    skipRound: ['off', 'vote', 'host']
+};
 
 /** Return a complete, in-range settings object whatever the input was */
 export function sanitizeSettings(input) {
@@ -88,11 +96,15 @@ export function checkSettings(settings, playerCount) {
         warnings.push('More than a third of the players are mafia. This will be hard for the town.');
     }
     if (c.detective + c.doctor >= 3) warnings.push('Three or more special roles make it hard for the mafia.');
-    if (settings.daySeconds < 60 && n >= 6) warnings.push('Under a minute is short for this many players to talk and vote.');
+    if (!settings.noTimer && settings.daySeconds < 60 && n >= 6) warnings.push('Under a minute is short for this many players to talk and vote.');
+    if (settings.noTimer && settings.skipRound === 'off') warnings.push('With no timer and no skip button, one player who does nothing can hold up the game.');
 
     if (c.detective === 0) notes.push('No officer: the town has only discussion to go on.');
     if (c.detective > 1) notes.push('Each officer investigates separately and sees only their own results.');
     if (c.doctor > 1) notes.push('Each doctor protects one player.');
     if (c.mafia > 1 && settings.killRule === 'unanimous') notes.push('If the mafia pick different targets, nobody dies.');
+    if (settings.skipRound === 'vote') notes.push('A round is skipped once more than half of the living players ask for it.');
+    if (settings.video && n > 6) notes.push('Video calls work best with up to 6 cameras. With more, turn some off if it slows down.');
+    if (settings.skipRound === 'host') notes.push('The host can end any night or day early.');
     return { errors, warnings, notes };
 }

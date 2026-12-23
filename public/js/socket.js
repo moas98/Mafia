@@ -43,7 +43,7 @@ class SocketClient {
 
             this.ws.onmessage = (event) => {
                 try {
-                    console.log('event.data', event.data); // keep it so can know ehat is event 
+                    console.log('event.data', event.data.slice(0, 500)); // keep it so can know what the event is
                     const message = JSON.parse(event.data);
                     console.log(`📥 Received: ${message.event}`, message.data);
                     this.handleMessage(message.event, message.data);

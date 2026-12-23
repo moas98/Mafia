@@ -119,3 +119,4 @@ out/
 
 # Local development
 .local/
+.wrangler/

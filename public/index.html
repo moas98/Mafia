@@ -15,7 +15,7 @@
         href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&family=Josefin+Sans:wght@400;600;700&display=swap"
         rel="stylesheet">
     <link href="https://fonts.googleapis.com/icon?family=Material+Icons&display=block" rel="stylesheet">
-    <link rel="stylesheet" href="/css/styles.css?v=4">
+    <link rel="stylesheet" href="/css/styles.css?v=6">
 </head>
 
 <body data-screen="landing" data-phase="lobby">
@@ -94,6 +94,7 @@
     <!-- Lobby -->
     <div id="lobby-screen" class="screen">
         <div class="card lobby-card">
+            <div class="lobby-main">
             <h2 class="card-title">Waiting room</h2>
 
             <button id="copy-room-code" type="button" class="room-code-display" aria-label="Copy room code">
@@ -110,7 +111,11 @@
                 </button>
             </div>
             <ul id="players-list" class="players-list"></ul>
+            <div class="call-slot" data-call-slot="lobby"></div>
 
+            </div>
+
+            <div class="lobby-settings">
             <div class="section-head settings-head">
                 <h3>Game settings</h3>
                 <button id="settings-reset" type="button" class="btn-text">Reset to defaults</button>
@@ -123,6 +128,7 @@
                 <p id="settings-who" class="panel-hint"></p>
                 <div id="settings-fields"></div>
             </details>
+            </div>
 
             <div class="lobby-footer">
             <div id="settings-alerts" class="settings-alerts" aria-live="polite"></div>
@@ -155,6 +161,10 @@
             </div>
             <div class="header-right">
                 <span id="round-number" class="round"></span>
+                <button id="call-header-btn" type="button" class="btn-icon hidden" aria-label="Join video call"
+                    title="Join video call">
+                    <span class="material-icons" aria-hidden="true">videocam</span>
+                </button>
                 <button id="show-role-btn" type="button" class="btn-icon" aria-label="Show my role"
                     title="Show my role">
                     <span class="material-icons" aria-hidden="true">badge</span>
@@ -166,6 +176,8 @@
         </header>
 
         <div id="moderator-messages" class="moderator-container" aria-live="polite"></div>
+
+        <div class="call-slot" data-call-slot="game"></div>
 
         <main id="game-main" class="game-main" data-view="table">
             <div class="table-pane">
@@ -203,6 +215,8 @@
                         <div id="vote-targets" class="target-list"></div>
                         <button id="submit-vote-btn" type="button" class="btn btn-primary btn-block">Skip vote</button>
                     </div>
+
+                    <button id="skip-round-btn" type="button" class="btn btn-ghost btn-block skip-round-btn hidden"></button>
                 </div>
             </div>
 
@@ -214,7 +228,21 @@
 
                 <div id="public-chat" class="chat-window active">
                     <div id="public-messages" class="messages" data-empty="No messages yet. Accuse someone."></div>
-                    <div class="chat-input-container">
+                    <div class="chat-input-container" data-chat="public">
+                        <div class="rec-bar">
+                            <button type="button" class="btn-icon rec-cancel" aria-label="Discard recording">
+                                <span class="material-icons" aria-hidden="true">delete</span>
+                            </button>
+                            <span class="rec-dot" aria-hidden="true"></span>
+                            <span class="rec-time" role="timer">0:00</span>
+                            <button type="button" class="btn-icon btn-send rec-send" aria-label="Send voice message">
+                                <span class="material-icons" aria-hidden="true">send</span>
+                            </button>
+                        </div>
+                        <button type="button" class="btn-icon btn-mic" aria-label="Record a voice message for everyone"
+                            title="Record a voice message">
+                            <span class="material-icons" aria-hidden="true">mic</span>
+                        </button>
                         <input type="text" id="public-chat-input" placeholder="Message everyone" maxlength="500"
                             aria-label="Message everyone" class="input-field" autocomplete="off" enterkeyhint="send">
                         <button id="public-send-btn" type="button" class="btn-icon btn-send" aria-label="Send">
@@ -225,7 +253,21 @@
 
                 <div id="mafia-chat" class="chat-window">
                     <div id="mafia-messages" class="messages" data-empty="Only the mafia can read this."></div>
-                    <div class="chat-input-container">
+                    <div class="chat-input-container" data-chat="mafia">
+                        <div class="rec-bar">
+                            <button type="button" class="btn-icon rec-cancel" aria-label="Discard recording">
+                                <span class="material-icons" aria-hidden="true">delete</span>
+                            </button>
+                            <span class="rec-dot" aria-hidden="true"></span>
+                            <span class="rec-time" role="timer">0:00</span>
+                            <button type="button" class="btn-icon btn-send rec-send" aria-label="Send voice message">
+                                <span class="material-icons" aria-hidden="true">send</span>
+                            </button>
+                        </div>
+                        <button type="button" class="btn-icon btn-mic" aria-label="Record a voice message for the mafia"
+                            title="Record a voice message">
+                            <span class="material-icons" aria-hidden="true">mic</span>
+                        </button>
                         <input type="text" id="mafia-chat-input" placeholder="Message the mafia" maxlength="500"
                             aria-label="Message the mafia" class="input-field" autocomplete="off" enterkeyhint="send">
                         <button id="mafia-send-btn" type="button" class="btn-icon btn-send" aria-label="Send">
@@ -287,6 +329,7 @@
             <p id="end-message" class="end-message"></p>
             <div id="end-role-display" class="end-role-display"></div>
             <ul id="end-players" class="players-list end-players"></ul>
+            <div class="call-slot" data-call-slot="end"></div>
             <div class="lobby-actions">
                 <button id="play-again-btn" type="button" class="btn btn-primary btn-block">Play again</button>
                 <p id="end-waiting" class="waiting-message hidden">Waiting for the host to start another game</p>
@@ -338,17 +381,39 @@
         <ul>
             <li>You need 3 players. The game is best with 6 or more.</li>
             <li>The host sets roles, times and rules in the waiting room.</li>
+            <li>Join the video call from the waiting room or the camera button in a game. Cameras and mics pause at
+                night.</li>
             <li>If you lose connection, reopen this tab to get back in.</li>
         </ul>
     </dialog>
 
+    <!-- Video call: one element, moved to whichever screen is showing -->
+    <section id="call-dock" class="call-dock hidden" aria-label="Video call">
+        <p id="call-status" class="call-status" role="status"></p>
+        <div id="call-tiles" class="call-tiles"></div>
+        <div class="call-controls">
+            <button id="call-join" type="button" class="btn btn-ghost btn-block"><span class="material-icons"
+                    aria-hidden="true">videocam</span><span id="call-join-text">Join video call</span></button>
+            <button id="call-mic" type="button" class="btn-icon" aria-pressed="true"><span class="material-icons"
+                    aria-hidden="true">mic</span></button>
+            <button id="call-cam" type="button" class="btn-icon" aria-pressed="true"><span class="material-icons"
+                    aria-hidden="true">videocam</span></button>
+            <button id="call-size" type="button" class="btn-icon" aria-pressed="false" aria-label="Larger video"
+                title="Larger video"><span class="material-icons" aria-hidden="true">open_in_full</span></button>
+            <button id="call-leave" type="button" class="btn-icon call-hangup" aria-label="Leave video call"
+                title="Leave video call"><span class="material-icons" aria-hidden="true">call_end</span></button>
+        </div>
+    </section>
+
     <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
 
-    <script src="/js/socket.js?v=4"></script>
-    <script src="/js/game.js?v=4"></script>
-    <script src="/js/ui.js?v=4"></script>
-    <script src="/js/app.js?v=4"></script>
-    <script type="module" src="/js/settings.js?v=4"></script>
+    <script src="/js/socket.js?v=6"></script>
+    <script src="/js/game.js?v=6"></script>
+    <script src="/js/ui.js?v=6"></script>
+    <script src="/js/voice.js?v=6"></script>
+    <script src="/js/video.js?v=6"></script>
+    <script src="/js/app.js?v=6"></script>
+    <script type="module" src="/js/settings.js?v=6"></script>
 </body>
 
 </html>

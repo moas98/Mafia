@@ -1,7 +1,7 @@
 /**
  * Lobby settings panel. The host edits; everyone else sees the same values read-only.
  */
-import { DEFAULT_SETTINGS, LIMITS, sanitizeSettings, roleCounts, checkSettings } from './rules.js?v=4';
+import { DEFAULT_SETTINGS, LIMITS, sanitizeSettings, roleCounts, checkSettings } from './rules.js?v=6';
 
 const STORAGE_KEY = 'mafia_settings';
 
@@ -14,8 +14,13 @@ const FIELDS = [
     { key: 'detectives', role: 'detective', type: 'stepper', label: 'Officers', info: 'Learn whether one player is mafia each night.' },
     { key: 'doctors', role: 'doctor', type: 'stepper', label: 'Doctors', info: 'Protect one player from the kill each night.' },
     { group: 'Time' },
+    { key: 'noTimer', type: 'toggle', label: 'No timer', info: 'Rounds last until everyone has acted or voted. Players who go offline are not waited for.' },
     { key: 'nightSeconds', type: 'stepper', label: 'Night', info: 'Can end early once every role has acted.' },
     { key: 'daySeconds', type: 'stepper', label: 'Day', info: 'Discussion and voting. Ends once everyone has voted.' },
+    {
+        key: 'skipRound', type: 'choice', label: 'Skip round', options: [['off', 'Off'], ['vote', 'By vote'], ['host', 'Host']],
+        info: 'Adds a button that ends the round now. Votes and night actions already made still count.'
+    },
     { group: 'Rules' },
     {
         key: 'killRule', type: 'choice', label: 'Mafia kill', options: [['unanimous', 'All agree'], ['most', 'Most votes']],
@@ -29,7 +34,9 @@ const FIELDS = [
     { key: 'revealRoles', type: 'toggle', label: 'Reveal roles on elimination', info: 'Off keeps everyone guessing until the end.' },
     { key: 'hiddenVotes', type: 'toggle', label: 'Secret voting', info: 'Shows vote totals but not who voted for whom.' },
     { key: 'nightChat', type: 'toggle', label: 'Public chat at night', info: 'The mafia always have their own chat at night.' },
-    { key: 'deadChat', type: 'toggle', label: 'Eliminated players can chat', info: 'They may give away what they know.' }
+    { key: 'deadChat', type: 'toggle', label: 'Eliminated players can chat', info: 'They may give away what they know.' },
+    { key: 'voice', type: 'toggle', label: 'Voice messages', info: 'Up to 30 seconds each. A voice can give a liar away.' },
+    { key: 'video', type: 'toggle', label: 'Video call', info: 'Free. Cameras and mics pause at night, and follow the chat rules above.' }
 ];
 
 class RoomSettings {
@@ -169,9 +176,10 @@ class RoomSettings {
             if (field.type === 'stepper') {
                 const value = this.valueOf(field);
                 const { min, max } = LIMITS[field.key];
-                control.value.textContent = field.key.endsWith('Seconds') ? formatTime(value) : value;
-                control.minus.disabled = !isHost || value <= min;
-                control.plus.disabled = !isHost || value >= max;
+                const timeLocked = field.key.endsWith('Seconds') && current.noTimer;
+                control.value.textContent = field.key.endsWith('Seconds') ? (timeLocked ? 'Off' : formatTime(value)) : value;
+                control.minus.disabled = !isHost || timeLocked || value <= min;
+                control.plus.disabled = !isHost || timeLocked || value >= max;
             } else if (field.type === 'toggle') {
                 control.button.setAttribute('aria-checked', String(current[field.key]));
                 control.button.disabled = !isHost;
@@ -194,8 +202,8 @@ class RoomSettings {
             `${counts.mafia} mafia`,
             plural(counts.detective, 'officer'),
             plural(counts.doctor, 'doctor'),
-            `night ${formatTime(current.nightSeconds)}`,
-            `day ${formatTime(current.daySeconds)}`
+            ...(current.noTimer ? ['no timer'] : [`night ${formatTime(current.nightSeconds)}`, `day ${formatTime(current.daySeconds)}`]),
+            ...(current.skipRound !== 'off' ? [current.skipRound === 'vote' ? 'skip by vote' : 'host can skip'] : [])
         ].join(', ');
 
         // Problems sit next to Start, outside the collapsible panel, so they are never hidden

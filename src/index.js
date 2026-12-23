@@ -1,4 +1,10 @@
 import { DurableObject } from "cloudflare:workers";
+
+// About 30 seconds of speech, base64 encoded, with headroom
+const MAX_AUDIO_CHARS = 700000;
+const AUDIO_PATTERN = /^data:audio\/(mp4|webm|ogg);base64,[A-Za-z0-9+/]+={0,2}$/;
+// Connection details for one video link; far above what browsers produce
+const MAX_SIGNAL_CHARS = 30000;
 import {
   DEFAULT_SETTINGS, MAX_PLAYERS, MIN_PLAYERS, ROLE_NAMES, checkSettings, roleCounts, sanitizeSettings
 } from "../public/js/rules.js";
@@ -106,6 +112,52 @@ export class MafiaRoom extends DurableObject {
     return breakdown;
   }
 
+  // Offline players do not count, or a room could never reach the total
+  getSkipState(room) {
+    const present = room.players.filter((p) => p.isAlive && !p.disconnected);
+    return {
+      mode: room.settings.skipRound,
+      voters: present.filter((p) => room.skipVotes.has(p.id)).map((p) => p.id),
+      needed: Math.floor(present.length / 2) + 1
+    };
+  }
+
+  // Video call: media goes directly between browsers. The server only keeps the
+  // list of who is in the call and passes connection details between two members.
+  sendCallState(room) {
+    this.broadcast(room.code, "call-state", {
+      members: room.players.filter((p) => p.call).map((p) => ({ id: p.id, name: p.name, ...p.call }))
+    });
+  }
+
+  leaveCall(room, player) {
+    if (!player?.call) return;
+    player.call = null;
+    this.sendCallState(room);
+  }
+
+  callEvent(ws, socketId, eventName, data) {
+    const room = this.rooms.get(data.roomCode);
+    const player = room?.players.find((p) => p.id === socketId);
+    if (!player) return;
+    if (eventName === "call-leave") return this.leaveCall(room, player);
+    if (!room.settings.video) return this.send(ws, "error", { message: "The host turned off the video call" });
+
+    if (eventName === "call-join") {
+      // A new id per join, so others can tell a fresh connection from the old one
+      player.call = { callId: randomId(), mic: data.mic === true, cam: data.cam === true };
+      this.sendCallState(room);
+    } else if (eventName === "call-media" && player.call) {
+      player.call.mic = data.mic === true;
+      player.call.cam = data.cam === true;
+      this.sendCallState(room);
+    } else if (eventName === "call-signal" && player.call) {
+      const target = room.players.find((p) => p.id === data.to && p.call?.callId === data.toCall);
+      if (!target || target === player || typeof data.signal !== "string" || data.signal.length > MAX_SIGNAL_CHARS) return;
+      this.sendToPlayer(target.id, "call-signal", { from: player.id, fromCall: player.call.callId, signal: data.signal });
+    }
+  }
+
   buildRoomState(room, socketId) {
     return {
       roomCode: room.code,
@@ -116,6 +168,8 @@ export class MafiaRoom extends DurableObject {
       round: room.round,
       nightNumber: room.nightNumber,
       timeRemaining: room.timeRemaining || 0,
+      noTimer: !!room.settings.noTimer,
+      skipRound: this.getSkipState(room),
       voteBreakdown: this.getVoteBreakdown(room),
       investigationResults: room.investigationResults?.[socketId] || {}
     };
@@ -231,7 +285,10 @@ export class MafiaRoom extends DurableObject {
       if (room) {
         const player = room.players.find((item) => item.id === socketId);
         if (player) player.disconnected = true;
+        this.leaveCall(room, player);
         this.broadcastRoomState(roomCode);
+        // Without a timer nothing else would move the game on; allow a moment to reconnect
+        setTimeout(() => this.finishIfReady(room), 20000);
         if (room.players.every((item) => item.disconnected)) this.removeRoomIfAbandoned(room);
       }
     }
@@ -276,16 +333,45 @@ export class MafiaRoom extends DurableObject {
       hasActed: room.phase === "day" ? player.id in room.votes : Boolean(room.nightActions[player.id]),
       nightCanFinish: room.phase === "night" && this.allRolesActed(room)
     });
+    player.call = null;
     this.broadcastRoomState(code);
+    this.sendCallState(room);
     if (room.phase === "ended" && room.result) {
       this.send(ws, "game-ended", { ...room.result, players: this.roomPlayers(room) });
     }
   }
 
+  // Living players the round waits for. With no timer, nobody waits for someone who is offline
+  activePlayers(room) {
+    return room.players.filter((p) => p.isAlive && !(room.settings.noTimer && p.disconnected));
+  }
+
   allRolesActed(room) {
-    return room.players
-      .filter((p) => p.isAlive && ["mafia", "doctor", "detective"].includes(p.role))
-      .every((p) => Boolean(room.nightActions[p.id]));
+    const actors = this.activePlayers(room).filter((p) => p.role !== "citizen");
+    return actors.length > 0 && actors.every((p) => Boolean(room.nightActions[p.id]));
+  }
+
+  // The mafia still need to agree, so a night without a timer stays open for them
+  mafiaSplit(room) {
+    const targets = room.players.filter((p) => p.role === "mafia" && p.isAlive).map((p) => room.nightActions[p.id]).filter(Boolean);
+    return room.settings.killRule === "unanimous" && new Set(targets).size > 1;
+  }
+
+  // End the round once everyone it waits for is done
+  finishIfReady(room) {
+    if (this.rooms.get(room.code) !== room) return;
+    const { round, phase } = room;
+    const current = () => this.rooms.get(room.code) === room && room.round === round && room.phase === phase;
+
+    if (phase === "day") {
+      const voters = this.activePlayers(room);
+      if (!voters.length || !voters.every((p) => p.id in room.votes)) return;
+      this.clearRoomTimer(room);
+      setTimeout(() => { if (current()) this.finishDay(room.code); }, 1500);
+    } else if (phase === "night" && room.settings.noTimer) {
+      const ready = () => this.allRolesActed(room) && !this.mafiaSplit(room);
+      if (ready()) setTimeout(() => { if (current() && ready()) this.finishNight(room.code); }, 2500);
+    }
   }
 
   handleMessage(ws, socketId, eventName, data) {
@@ -308,6 +394,11 @@ export class MafiaRoom extends DurableObject {
         break;
       }
       case "vote": this.vote(ws, socketId, data); break;
+      case "skip-round": this.skipRound(ws, socketId, data); break;
+      case "call-join":
+      case "call-leave":
+      case "call-media":
+      case "call-signal": this.callEvent(ws, socketId, eventName, data); break;
       case "request-room-state": this.requestRoomState(ws, socketId, data.roomCode); break;
       default: this.send(ws, "error", { message: `Unknown event: ${eventName}` });
     }
@@ -328,6 +419,7 @@ export class MafiaRoom extends DurableObject {
       players: [{ id: socketId, token: randomId(), name, role: null, isAlive: true, disconnected: false }],
       nightActions: {},
       votes: {},
+      skipVotes: new Set(),
       investigationResults: {},
       settings: { ...DEFAULT_SETTINGS }
     };
@@ -349,6 +441,7 @@ export class MafiaRoom extends DurableObject {
     room.players.push({ id: socketId, token, name, role: null, isAlive: true, disconnected: false });
     this.sockets.get(ws).roomCode = code;
     this.send(ws, "room-joined", { isCreator: false, roomCode: code, rejoinToken: token, settings: room.settings, players: this.roomPlayers(room) });
+    this.sendCallState(room);
     this.broadcast(code, "player-joined", { playerId: socketId, playerName: name, players: this.roomPlayers(room) });
     this.broadcastRooms();
   }
@@ -375,6 +468,8 @@ export class MafiaRoom extends DurableObject {
       for (const client of this.sockets.keys()) this.send(client, "room-deleted", { roomCode });
     } else {
       this.broadcastRoomState(roomCode);
+      this.sendCallState(room);
+      this.finishIfReady(room);
     }
     this.broadcastRooms();
   }
@@ -403,6 +498,8 @@ export class MafiaRoom extends DurableObject {
       players: this.roomPlayers(room)
     });
     this.broadcastRoomState(data.roomCode);
+    this.sendCallState(room);
+    this.finishIfReady(room);
     this.broadcastRooms();
   }
 
@@ -421,6 +518,20 @@ export class MafiaRoom extends DurableObject {
       message: String(data.message || "").slice(0, 500),
       chatType
     };
+    if (data.audio !== undefined) {
+      if (!room.settings.voice) return;
+      if (typeof data.audio !== "string" || data.audio.length > MAX_AUDIO_CHARS || !AUDIO_PATTERN.test(data.audio)) {
+        return this.send(ws, "error", { message: "That voice message could not be sent" });
+      }
+      const now = Date.now();
+      if (now - (player.lastVoiceAt || 0) < 2000) {
+        return this.send(ws, "error", { message: "Wait a moment before sending another voice message" });
+      }
+      player.lastVoiceAt = now;
+      payload.message = "";
+      payload.audio = data.audio;
+      payload.duration = Math.min(30, Math.max(1, Number(data.duration) || 1));
+    } else if (!payload.message.trim()) return;
 
     if (chatType === "mafia") {
       if (player.role !== "mafia") return;
@@ -444,6 +555,10 @@ export class MafiaRoom extends DurableObject {
     if (room.phase !== "lobby") return this.send(ws, "error", { message: "Settings can only change in the waiting room" });
     room.settings = sanitizeSettings(data.settings);
     this.broadcast(data.roomCode, "settings-updated", { settings: room.settings });
+    if (!room.settings.video && room.players.some((p) => p.call)) {
+      room.players.forEach((p) => { p.call = null; });
+      this.sendCallState(room);
+    }
   }
 
   // Same room, same players, same settings: back to the lobby
@@ -511,13 +626,15 @@ export class MafiaRoom extends DurableObject {
     room.nightNumber += 1;
     room.nightActions = {};
     room.votes = {};
-    this.startPhase(room, room.settings.nightSeconds, message);
+    room.skipVotes = new Set();
+    this.startPhase(room, room.settings.noTimer ? 0 : room.settings.nightSeconds, message);
   }
 
   startDay(room, message) {
     room.phase = "day";
     room.votes = {};
-    this.startPhase(room, room.settings.daySeconds, message);
+    room.skipVotes = new Set();
+    this.startPhase(room, room.settings.noTimer ? 0 : room.settings.daySeconds, message);
   }
 
   startPhase(room, seconds, message) {
@@ -526,12 +643,44 @@ export class MafiaRoom extends DurableObject {
       phase: room.phase,
       round: room.round,
       nightNumber: room.nightNumber,
-      timeRemaining: seconds
+      timeRemaining: seconds,
+      noTimer: !!room.settings.noTimer,
+      skipRound: this.getSkipState(room)
     };
     this.broadcast(room.code, "moderator-message", { message });
     this.broadcast(room.code, `${room.phase}-phase`, { ...phase, players: this.roomPlayers(room), voteBreakdown: [] });
     this.broadcast(room.code, "phase-update", phase);
-    this.startPhaseTimer(room.code);
+    if (room.settings.noTimer) this.clearRoomTimer(room);
+    else this.startPhaseTimer(room.code);
+  }
+
+  skipRound(ws, socketId, data) {
+    const room = this.rooms.get(data.roomCode);
+    if (!room || (room.phase !== "night" && room.phase !== "day")) return;
+    const mode = room.settings.skipRound;
+    if (mode === "off") return this.send(ws, "error", { message: "Skip round is disabled in room settings" });
+
+    if (mode === "host") {
+      if (room.players[0]?.id !== socketId) return this.send(ws, "error", { message: "Only the host can skip the round" });
+      this.broadcast(room.code, "moderator-message", { message: "The host skipped the round." });
+      if (room.phase === "night") this.finishNight(room.code);
+      else this.finishDay(room.code);
+      return;
+    }
+
+    const player = room.players.find((p) => p.id === socketId && p.isAlive);
+    if (!player) return this.send(ws, "error", { message: "Only living players can vote to skip" });
+    if (room.skipVotes.has(socketId)) room.skipVotes.delete(socketId);
+    else room.skipVotes.add(socketId);
+
+    const state = this.getSkipState(room);
+    this.broadcast(room.code, "skip-round-update", state);
+
+    if (state.voters.length >= state.needed) {
+      this.broadcast(room.code, "moderator-message", { message: "Players voted to skip the round." });
+      if (room.phase === "night") this.finishNight(room.code);
+      else this.finishDay(room.code);
+    }
   }
 
   // Ends the game if someone has won
@@ -592,6 +741,7 @@ export class MafiaRoom extends DurableObject {
     }
 
     if (this.allRolesActed(room)) this.broadcast(room.code, "night-ready", {});
+    this.finishIfReady(room);
   }
 
   finishNight(roomCode) {
@@ -631,13 +781,7 @@ export class MafiaRoom extends DurableObject {
       playersVoted
     });
 
-    if (playersVoted >= room.players.filter((p) => p.isAlive).length) {
-      this.clearRoomTimer(room);
-      const { round } = room;
-      setTimeout(() => {
-        if (room.round === round) this.finishDay(data.roomCode);
-      }, 1500);
-    }
+    this.finishIfReady(room);
   }
 
   finishDay(roomCode) {

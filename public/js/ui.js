@@ -53,13 +53,23 @@ class UIManager {
         const input = document.getElementById('public-chat-input');
         const send = document.getElementById('public-send-btn');
         if (!input) return;
-        const { nightChat, deadChat } = roomSettings.current;
+        const { nightChat, deadChat, voice } = roomSettings.current;
         let blocked = '';
         if (!gameState.isAlive() && !deadChat) blocked = 'Eliminated players cannot chat';
         else if (gameState.phase === 'night' && !nightChat) blocked = 'Chat opens in the morning';
         input.disabled = !!blocked;
         if (send) send.disabled = !!blocked;
         input.placeholder = blocked || 'Message everyone';
+        document.querySelectorAll('.btn-mic').forEach(mic => mic.classList.toggle('hidden', !voice));
+        const publicMic = document.querySelector('[data-chat="public"] .btn-mic');
+        if (publicMic) publicMic.disabled = !!blocked;
+        // Drop a recording whose chat has just closed
+        const recording = voiceMessages.session?.chatType;
+        if ((recording === 'public' && blocked) || (recording === 'mafia' && gameState.phase !== 'night') || (recording && !gameState.isAlive() && !deadChat)) {
+            voiceMessages.stop(false);
+            this.toast('Chat closed, so the recording was discarded');
+        }
+        videoCall.refresh();
     }
 
     createAvatar(name) {
@@ -99,6 +109,8 @@ class UIManager {
      * Clear everything left over from a previous game
      */
     resetGameView() {
+        voiceMessages.stop(false);
+        voiceMessages.pause();
         this.renderedPlayers.clear();
         this.setGameView('table');
         this.setUnread(0);
@@ -125,9 +137,13 @@ class UIManager {
         const targetScreen = document.getElementById(`${screenName}-screen`);
         if (targetScreen) {
             targetScreen.classList.add('active');
-            if (this.currentScreen !== screenName) window.scrollTo(0, 0);
+            if (this.currentScreen !== screenName) {
+                window.scrollTo(0, 0);
+                requestAnimationFrame(() => window.scrollTo(0, 0));
+            }
             this.currentScreen = screenName;
             document.body.dataset.screen = screenName;
+            videoCall.refresh();
             console.log('✅ Screen switched to:', screenName);
         } else {
             console.error('❌ Screen not found:', `${screenName}-screen`);
@@ -510,15 +526,58 @@ class UIManager {
             if (icon) icon.textContent = phase === 'day' ? 'wb_sunny' : 'nights_stay';
         }
 
-        this.phaseDuration = Math.max(this.phaseDuration, timeRemaining);
+        const noTimer = !!window.roomSettings?.current?.noTimer;
+        this.phaseDuration = noTimer ? 0 : Math.max(this.phaseDuration, timeRemaining);
         const bar = document.getElementById('timer-bar');
-        if (bar) bar.style.transform = `scaleX(${this.phaseDuration ? timeRemaining / this.phaseDuration : 0})`;
-        if (timer) timer.classList.toggle('urgent', timeRemaining > 0 && timeRemaining <= 10);
+        if (bar) bar.style.transform = `scaleX(${!noTimer && this.phaseDuration ? timeRemaining / this.phaseDuration : 0})`;
+        if (timer) timer.classList.toggle('urgent', !noTimer && timeRemaining > 0 && timeRemaining <= 10);
 
         if (timer) {
-            const minutes = Math.floor(timeRemaining / 60);
-            const seconds = timeRemaining % 60;
-            timer.textContent = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+            timer.classList.toggle('no-timer', noTimer);
+            if (noTimer) {
+                timer.textContent = 'No timer';
+            } else {
+                const minutes = Math.floor(timeRemaining / 60);
+                const seconds = timeRemaining % 60;
+                timer.textContent = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+            }
+        }
+    }
+
+    /**
+     * Show or hide the skip-round button (host or vote mode)
+     */
+    updateSkipRoundButton(skipState) {
+        const btn = document.getElementById('skip-round-btn');
+        if (!btn) return;
+        const phase = gameState.phase;
+        if (!skipState || (phase !== 'night' && phase !== 'day') || skipState.mode === 'off') {
+            btn.classList.add('hidden');
+            btn.classList.remove('is-active');
+            return;
+        }
+        if (skipState.mode === 'host') {
+            if (!window.roomSettings?.isHost) {
+                btn.classList.add('hidden');
+                return;
+            }
+            btn.textContent = phase === 'night' ? 'End the night now' : 'End the day now';
+            btn.classList.remove('hidden', 'is-active');
+            return;
+        }
+        if (skipState.mode === 'vote') {
+            if (!gameState.isAlive()) {
+                btn.classList.add('hidden');
+                return;
+            }
+            const voters = skipState.voters || [];
+            const voted = voters.includes(gameState.playerId);
+            const needed = skipState.needed || 1;
+            btn.textContent = voted
+                ? `Cancel my skip vote (${voters.length} of ${needed})`
+                : `Vote to skip this ${phase} (${voters.length} of ${needed})`;
+            btn.classList.toggle('is-active', voted);
+            btn.classList.remove('hidden');
         }
     }
 
@@ -581,6 +640,8 @@ class UIManager {
         const { killRule, doctorSelf, deadChat } = roomSettings.current;
         const doctorHint = document.querySelector('#doctor-action .panel-hint');
         if (doctorHint) doctorHint.textContent = `Choose one player to protect.${doctorSelf ? ' You can protect yourself.' : ''}`;
+        const voteHint = document.querySelector('#vote-dialog-modal .panel-hint');
+        if (voteHint) voteHint.textContent = `Close this to discuss first. ${roomSettings.current.noTimer ? 'The day ends once everyone has voted.' : 'You can vote until the timer runs out.'}`;
         const mafiaHint = document.querySelector('#mafia-action .panel-hint');
         if (mafiaHint) {
             mafiaHint.textContent = killRule === 'unanimous'
@@ -775,7 +836,7 @@ class UIManager {
     /**
      * Add chat message
      */
-    addChatMessage(playerId, playerName, message, chatType) {
+    addChatMessage(playerId, playerName, message, chatType, { audio, duration } = {}) {
         const messagesContainer = chatType === 'mafia'
             ? document.getElementById('mafia-messages')
             : document.getElementById('public-messages');
@@ -796,7 +857,7 @@ class UIManager {
         text.textContent = message;
 
         messageDiv.appendChild(author);
-        messageDiv.appendChild(text);
+        messageDiv.appendChild(audio ? voiceMessages.createPlayer(audio, duration, playerName) : text);
         messagesContainer.appendChild(messageDiv);
         messagesContainer.scrollTop = messagesContainer.scrollHeight;
 
@@ -854,6 +915,7 @@ class UIManager {
      * Show game end screen
      */
     showGameEnd(winner, reason, playerRole, players = []) {
+        this.hideRoleCard();
         const roster = document.getElementById('end-players');
         if (roster) {
             roster.innerHTML = '';

@@ -196,6 +196,11 @@ class App {
         }
         document.getElementById('end-leave-btn')?.addEventListener('click', () => this.handleLeaveRoom());
 
+        // Skip round button (host or vote mode)
+        document.getElementById('skip-round-btn')?.addEventListener('click', () => {
+            if (gameState.roomCode) socketClient.send('skip-round', { roomCode: gameState.roomCode });
+        });
+
         const help = document.getElementById('help-dialog');
         document.getElementById('help-btn')?.addEventListener('click', () => help.showModal());
         help?.addEventListener('click', (e) => { if (e.target === help) help.close(); });
@@ -244,6 +249,7 @@ class App {
                 uiManager.showScreen('lobby');
             }
             uiManager.updateRoomCode(data.roomCode);
+            videoCall.reconnect();
             uiManager.toast('You are back in the game');
         });
         
@@ -307,16 +313,7 @@ class App {
                 console.log('👥 Valid players array received:', data.players.length, 'players');
                 console.log('👥 Players:', data.players);
                 uiManager.updatePlayersList(data.players, data.isCreator);
-                
-                // Verify update worked
-                setTimeout(() => {
-                    const countEl = document.getElementById('player-count');
-                    if (countEl && countEl.textContent !== String(data.players.length)) {
-                        console.error('❌ Player count mismatch! Expected:', data.players.length, 'Got:', countEl.textContent);
-                        // Force update
-                        uiManager.updatePlayersList(data.players, data.isCreator);
-                    }
-                }, 100);
+
             } else {
                 console.error('❌ Invalid players data:', data.players);
                 console.error('❌ Data type:', typeof data.players);
@@ -339,16 +336,7 @@ class App {
                 console.log('👥 Updating players list:', data.players.length, 'players');
                 console.log('👥 Players array:', data.players);
                 uiManager.updatePlayersList(data.players, this.isCreator);
-                
-                // Verify update worked
-                setTimeout(() => {
-                    const countEl = document.getElementById('player-count');
-                    if (countEl && countEl.textContent !== String(data.players.length)) {
-                        console.error('❌ Player count mismatch after player-joined! Expected:', data.players.length, 'Got:', countEl.textContent);
-                        // Force update
-                        uiManager.updatePlayersList(data.players, this.isCreator);
-                    }
-                }, 100);
+
             } else {
                 console.error('❌ Invalid players data in player-joined:', data.players);
                 console.warn('⚠️ Invalid players data received:', data);
@@ -403,6 +391,7 @@ class App {
             }
             uiManager.updatePhaseIndicator('night', data.timeRemaining);
             uiManager.updateActionPanel();
+            uiManager.updateSkipRoundButton(data.skipRound);
             uiManager.renderPlayerCards(gameState.players, gameState.playerId);
             
             // Hide voting dialog if it's open
@@ -430,6 +419,7 @@ class App {
             gameState.voteBreakdown = data.voteBreakdown || [];
             uiManager.updatePhaseIndicator('day', data.timeRemaining);
             uiManager.updateActionPanel();
+            uiManager.updateSkipRoundButton(data.skipRound);
             uiManager.renderPlayerCards(gameState.players, gameState.playerId);
             uiManager.renderVoteBreakdown(gameState.voteBreakdown);
             
@@ -507,7 +497,7 @@ class App {
         // Chat message
         socketClient.on('chat-message', (data) => {
             if (typeof uiManager === 'undefined') return;
-            uiManager.addChatMessage(data.playerId, data.playerName, data.message, data.chatType);
+            uiManager.addChatMessage(data.playerId, data.playerName, data.message, data.chatType, data);
         });
 
         // Moderator message
@@ -617,6 +607,13 @@ class App {
             this.handleRoomDeleted({ ...data, message: data.message || 'You were kicked from the room by the host.' });
         });
 
+        socketClient.on('skip-round-update', (data) => {
+            uiManager.updateSkipRoundButton(data);
+        });
+
+        socketClient.on('call-state', (data) => videoCall.onState(data.members));
+        socketClient.on('call-signal', (data) => videoCall.onSignal(data));
+
         socketClient.on('settings-updated', (data) => {
             // The host already shows its own newest change; an echo could undo a quick second tap
             if (!this.isCreator) roomSettings.sync({ settings: data.settings });
@@ -675,19 +672,8 @@ class App {
                     uiManager.renderPlayerCards(data.players, gameState.playerId);
                     uiManager.updatePhaseIndicator(data.phase, data.timeRemaining != null ? data.timeRemaining : 0);
                     uiManager.updateActionPanel();
+                    uiManager.updateSkipRoundButton(data.skipRound);
                 }
-                // Double-check after update
-                setTimeout(() => {
-                    const countEl = document.getElementById('player-count');
-                    console.log('🔍 Verification - Player count element:', countEl?.textContent);
-                    if (countEl && countEl.textContent !== String(data.players.length)) {
-                        console.error('❌ COUNT MISMATCH! Expected:', data.players.length, 'Got:', countEl.textContent);
-                        // Force update again
-                        uiManager.updatePlayersList(data.players, data.isCreator);
-                    } else {
-                        console.log('✅ Player count matches!');
-                    }
-                }, 200);
             } else {
                 console.error('❌ Invalid players data in room-state:', data.players);
                 console.error('❌ Data structure:', data);
@@ -1370,6 +1356,7 @@ class App {
      * Clear state and show landing (main) page.
      */
     returnToMainPage() {
+        videoCall.leave();
         gameState.roomCode = null;
         gameState.playerName = null;
         gameState.rejoinToken = null;
