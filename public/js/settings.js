@@ -1,7 +1,7 @@
 /**
  * Lobby settings panel. The host edits; everyone else sees the same values read-only.
  */
-import { DEFAULT_SETTINGS, LIMITS, sanitizeSettings, roleCounts, checkSettings } from './rules.js?v=7';
+import { DEFAULT_SETTINGS, LIMITS, sanitizeSettings, roleCounts, checkSettings } from './rules.js?v=8';
 
 const STORAGE_KEY = 'mafia_settings';
 

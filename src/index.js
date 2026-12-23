@@ -435,8 +435,12 @@ export class MafiaRoom extends DurableObject {
     const name = String(data.playerName || "").trim();
     const room = this.rooms.get(code);
     if (!room) return this.send(ws, "error", { message: "No room with this code" });
+    if (!name) return this.send(ws, "error", { message: "Player name is required" });
     if (room.phase !== "lobby") return this.send(ws, "error", { message: "Could not join room. Game may have already started." });
     if (room.players.length >= MAX_PLAYERS) return this.send(ws, "error", { message: "Room is full" });
+    if (room.players.some((p) => p.name.trim().toLowerCase() === name.toLowerCase())) {
+      return this.send(ws, "error", { message: "That name is already taken in this room. Choose another name." });
+    }
     const token = randomId();
     room.players.push({ id: socketId, token, name, role: null, isAlive: true, disconnected: false });
     this.sockets.get(ws).roomCode = code;

@@ -158,6 +158,39 @@ class UIManager {
         displays.forEach(el => {
             if (el) el.textContent = roomCode;
         });
+        this.updatePlayerIdentity(gameState.playerName);
+    }
+
+    /**
+     * Show the current player's own name badge in the lobby and game header
+     */
+    updatePlayerIdentity(name) {
+        const clean = String(name || '').trim();
+        const lobbyBadge = document.getElementById('lobby-player-badge');
+        const gameBadge = document.getElementById('game-player-badge');
+        [lobbyBadge, gameBadge].forEach((badge, idx) => {
+            if (!badge) return;
+            badge.innerHTML = '';
+            if (!clean) {
+                badge.classList.add('hidden');
+                return;
+            }
+            badge.classList.remove('hidden');
+            badge.appendChild(this.createAvatar(clean));
+            const label = document.createElement('span');
+            label.className = 'player-badge-text';
+            if (idx === 0) {
+                const prefix = document.createElement('span');
+                prefix.className = 'player-badge-prefix';
+                prefix.textContent = 'Playing as ';
+                label.appendChild(prefix);
+            }
+            const strong = document.createElement('strong');
+            strong.textContent = clean;
+            label.appendChild(strong);
+            badge.appendChild(label);
+            badge.title = `Playing as ${clean}`;
+        });
     }
 
     /**

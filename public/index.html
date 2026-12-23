@@ -15,7 +15,7 @@
         href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&family=Josefin+Sans:wght@400;600;700&display=swap"
         rel="stylesheet">
     <link href="https://fonts.googleapis.com/icon?family=Material+Icons&display=block" rel="stylesheet">
-    <link rel="stylesheet" href="/css/styles.css?v=7">
+    <link rel="stylesheet" href="/css/styles.css?v=8">
 </head>
 
 <body data-screen="landing" data-phase="lobby">
@@ -96,6 +96,7 @@
         <div class="card lobby-card">
             <div class="lobby-main">
             <h2 class="card-title">Waiting room</h2>
+            <div id="lobby-player-badge" class="player-badge hidden" aria-label="Your player name"></div>
 
             <button id="copy-room-code" type="button" class="room-code-display" aria-label="Copy room code">
                 <span id="room-code-display" class="code">------</span>
@@ -153,6 +154,7 @@
                     <span class="material-icons" aria-hidden="true">logout</span>
                 </button>
                 <span id="room-code-header" class="room-code-small">------</span>
+                <div id="game-player-badge" class="player-badge player-badge-compact hidden" aria-label="Your player name"></div>
             </div>
             <div id="phase-indicator" class="phase-indicator">
                 <span class="material-icons phase-icon" id="phase-icon" aria-hidden="true">nights_stay</span>
@@ -407,13 +409,13 @@
 
     <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
 
-    <script src="/js/socket.js?v=7"></script>
-    <script src="/js/game.js?v=7"></script>
-    <script src="/js/ui.js?v=7"></script>
-    <script src="/js/voice.js?v=7"></script>
-    <script src="/js/video.js?v=7"></script>
-    <script src="/js/app.js?v=7"></script>
-    <script type="module" src="/js/settings.js?v=7"></script>
+    <script src="/js/socket.js?v=8"></script>
+    <script src="/js/game.js?v=8"></script>
+    <script src="/js/ui.js?v=8"></script>
+    <script src="/js/voice.js?v=8"></script>
+    <script src="/js/video.js?v=8"></script>
+    <script src="/js/app.js?v=8"></script>
+    <script type="module" src="/js/settings.js?v=8"></script>
 </body>
 
 </html>
