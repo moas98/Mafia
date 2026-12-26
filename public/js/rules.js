@@ -3,12 +3,12 @@
  * Worker (src/index.js), so what the host is told matches what the server enforces.
  */
 export const MIN_PLAYERS = 3;
-export const MAX_PLAYERS = 10;
 
 export const ROLE_NAMES = { mafia: 'Mafia', detective: 'Officer', doctor: 'Doctor', citizen: 'Citizen' };
 
 export const DEFAULT_SETTINGS = {
     isPrivate: false, // not listed under Open rooms; the code still works
+    maxPlayers: 0, // zero means unlimited
     autoRoles: true,
     mafia: 1,
     detectives: 1,
@@ -19,7 +19,7 @@ export const DEFAULT_SETTINGS = {
     skipRound: 'off', // 'off' | 'vote' | 'host'
     killRule: 'unanimous', // or 'most'
     voteRule: 'most', // or 'majority'
-    mustEliminate: true,
+    mustEliminate: false,
     doctorSelf: true,
     revealRoles: false,
     hiddenVotes: false,
@@ -30,6 +30,7 @@ export const DEFAULT_SETTINGS = {
 };
 
 export const LIMITS = {
+    maxPlayers: { min: 3, max: Infinity, step: 1 },
     mafia: { min: 1, max: 4, step: 1 },
     detectives: { min: 0, max: 2, step: 1 },
     doctors: { min: 0, max: 2, step: 1 },
@@ -49,7 +50,9 @@ export function sanitizeSettings(input) {
     const result = { ...DEFAULT_SETTINGS };
     for (const key of Object.keys(DEFAULT_SETTINGS)) {
         const value = source[key];
-        if (LIMITS[key]) {
+        if (key === 'maxPlayers') {
+            if (Number.isFinite(value)) result[key] = value <= 0 ? 0 : Math.max(3, Math.floor(value));
+        } else if (LIMITS[key]) {
             const { min, max } = LIMITS[key];
             if (Number.isFinite(value)) result[key] = Math.min(max, Math.max(min, Math.round(value)));
         } else if (CHOICES[key]) {

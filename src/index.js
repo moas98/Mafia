@@ -8,8 +8,9 @@ const MAX_SIGNAL_CHARS = 30000;
 // One small picture or a fraction of a second of sound, base64 encoded
 const MAX_FRAME_CHARS = 60000;
 const FRAME_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
+const DISCONNECT_GRACE_MS = 30000;
 import {
-  DEFAULT_SETTINGS, MAX_PLAYERS, MIN_PLAYERS, ROLE_NAMES, checkSettings, roleCounts, sanitizeSettings
+  DEFAULT_SETTINGS, MIN_PLAYERS, ROLE_NAMES, checkSettings, roleCounts, sanitizeSettings
 } from "../public/js/rules.js";
 
 function randomId() {
@@ -67,6 +68,7 @@ export class MafiaRoom extends DurableObject {
     super(ctx, env);
     this.rooms = new Map();
     this.sockets = new Map();
+    this.disconnectTimers = new Map();
   }
 
   send(ws, event, data = {}) {
@@ -233,6 +235,51 @@ export class MafiaRoom extends DurableObject {
     }
   }
 
+  promoteConnectedHost(room) {
+    const hostIndex = room.players.findIndex((player) => !player.disconnected);
+    if (hostIndex > 0) room.players.unshift(...room.players.splice(hostIndex, 1));
+  }
+
+  broadcastRoomMembership(room) {
+    const host = room.players[0];
+    this.broadcast(room.code, "room-membership-updated", {
+      roomCode: room.code,
+      hostId: host && !host.disconnected ? host.id : null,
+      players: this.roomPlayers(room)
+    });
+  }
+
+  clearDisconnectTimer(player) {
+    const timer = this.disconnectTimers.get(player.token);
+    if (timer) clearTimeout(timer);
+    this.disconnectTimers.delete(player.token);
+  }
+
+  scheduleDisconnectExpiry(room, player) {
+    this.clearDisconnectTimer(player);
+    const timer = setTimeout(() => {
+      if (this.disconnectTimers.get(player.token) !== timer) return;
+      this.disconnectTimers.delete(player.token);
+      if (this.rooms.get(room.code) !== room || !player.disconnected) return;
+
+      room.players = room.players.filter((member) => member !== player);
+      if (!room.players.length) {
+        this.clearRoomTimer(room);
+        this.rooms.delete(room.code);
+        this.broadcastRooms();
+        return;
+      }
+
+      this.promoteConnectedHost(room);
+      this.broadcastRoomMembership(room);
+      this.broadcastRoomState(room.code);
+      this.sendCallState(room);
+      this.finishIfReady(room);
+      this.broadcastRooms();
+    }, DISCONNECT_GRACE_MS);
+    this.disconnectTimers.set(player.token, timer);
+  }
+
   clearRoomTimer(room) {
     if (room && room.timer) {
       clearInterval(room.timer);
@@ -280,8 +327,8 @@ export class MafiaRoom extends DurableObject {
       roomCode,
       phase: room.phase,
       playerCount: room.players.length,
-      maxPlayers: MAX_PLAYERS,
-      canJoin: room.phase === "lobby"
+      maxPlayers: room.settings.maxPlayers || null,
+      canJoin: room.phase === "lobby" && (!room.settings.maxPlayers || room.players.length < room.settings.maxPlayers)
     }));
     for (const ws of this.sockets.keys()) this.send(ws, "rooms-list", { rooms });
   }
@@ -332,7 +379,11 @@ export class MafiaRoom extends DurableObject {
       const room = this.rooms.get(roomCode);
       if (room) {
         const player = room.players.find((item) => item.id === socketId);
-        if (player) player.disconnected = true;
+        if (player) {
+          player.disconnected = true;
+          this.scheduleDisconnectExpiry(room, player);
+          this.broadcastRoomMembership(room);
+        }
         this.leaveCall(room, player);
         this.broadcastRoomState(roomCode);
         // Without a timer nothing else would move the game on; allow a moment to reconnect
@@ -366,6 +417,7 @@ export class MafiaRoom extends DurableObject {
     const metadata = this.sockets.get(ws);
     metadata.socketId = player.id;
     metadata.roomCode = code;
+    this.clearDisconnectTimer(player);
     player.disconnected = false;
 
     const started = room.phase !== "lobby";
@@ -383,6 +435,7 @@ export class MafiaRoom extends DurableObject {
     });
     player.call = null;
     player.viewers = null;
+    this.broadcastRoomMembership(room);
     this.broadcastRoomState(code);
     this.sendCallState(room);
     if (room.phase === "ended" && room.result) {
@@ -437,6 +490,7 @@ export class MafiaRoom extends DurableObject {
       case "chat-message": this.chatMessage(ws, socketId, data); break;
       case "update-settings": this.updateSettings(ws, socketId, data); break;
       case "play-again": this.playAgain(ws, socketId, data.roomCode); break;
+      case "rematch": this.rematch(ws, socketId, data.roomCode); break;
       case "start-game": this.startGame(ws, socketId, data.roomCode); break;
       case "night-action": this.nightAction(ws, socketId, data); break;
       case "finish-night": {
@@ -497,7 +551,9 @@ export class MafiaRoom extends DurableObject {
       return this.send(ws, "error", { message: "You are banned from this room" });
     }
     if (room.phase !== "lobby") return this.send(ws, "error", { message: "Could not join room. Game may have already started." });
-    if (room.players.length >= MAX_PLAYERS) return this.send(ws, "error", { message: "Room is full" });
+    if (room.settings.maxPlayers && room.players.length >= room.settings.maxPlayers) {
+      return this.send(ws, "error", { message: "Room is full" });
+    }
     if (room.players.some((p) => p.name.trim().toLowerCase() === nameKey)) {
       return this.send(ws, "error", { message: "That name is already taken in this room. Choose another name." });
     }
@@ -514,7 +570,13 @@ export class MafiaRoom extends DurableObject {
     const code = String(roomCode || "").trim().toUpperCase();
     const room = this.rooms.get(code);
     this.send(ws, "room-status", room
-      ? { exists: true, roomCode: code, phase: room.phase, playerCount: room.players.length, canJoin: room.phase === "lobby" }
+      ? {
+        exists: true,
+        roomCode: code,
+        phase: room.phase,
+        playerCount: room.players.length,
+        canJoin: room.phase === "lobby" && (!room.settings.maxPlayers || room.players.length < room.settings.maxPlayers)
+      }
       : { exists: false, roomCode: code, phase: null, playerCount: 0, canJoin: false });
   }
 
@@ -522,7 +584,10 @@ export class MafiaRoom extends DurableObject {
     if (!roomCode) return;
     const room = this.rooms.get(roomCode);
     if (!room) return;
+    const leavingPlayer = room.players.find((player) => player.id === socketId);
+    if (leavingPlayer) this.clearDisconnectTimer(leavingPlayer);
     room.players = room.players.filter((player) => player.id !== socketId);
+    this.promoteConnectedHost(room);
     const meta = this.sockets.get(ws);
     if (meta) meta.roomCode = null;
     this.send(ws, "leave-room-confirmed", { roomCode });
@@ -531,6 +596,7 @@ export class MafiaRoom extends DurableObject {
       this.rooms.delete(roomCode);
       for (const client of this.sockets.keys()) this.send(client, "room-deleted", { roomCode });
     } else {
+      this.broadcastRoomMembership(room);
       this.broadcastRoomState(roomCode);
       this.sendCallState(room);
       this.finishIfReady(room);
@@ -549,6 +615,7 @@ export class MafiaRoom extends DurableObject {
     const target = room.players.find((p) => p.id === targetId);
     if (!target) return;
 
+    this.clearDisconnectTimer(target);
     room.players = room.players.filter((p) => p.id !== targetId);
     for (const [client, meta] of this.sockets) {
       if (meta.socketId === targetId) {
@@ -578,6 +645,7 @@ export class MafiaRoom extends DurableObject {
     const target = room.players.find((p) => p.id === targetId);
     if (!target) return;
 
+    this.clearDisconnectTimer(target);
     room.banned = room.banned || [];
     const key = target.name.trim().toLowerCase();
     if (!room.banned.some((b) => (target.clientId && b.clientId === target.clientId) || b.key === key)) {
@@ -665,9 +733,10 @@ export class MafiaRoom extends DurableObject {
     if (room.players[0]?.id !== socketId) return this.send(ws, "error", { message: "Only the host can change settings" });
     if (room.phase !== "lobby") return this.send(ws, "error", { message: "Settings can only change in the waiting room" });
     const wasPrivate = room.settings.isPrivate;
+    const oldMaxPlayers = room.settings.maxPlayers;
     room.settings = sanitizeSettings(data.settings);
     this.broadcast(data.roomCode, "settings-updated", { settings: room.settings });
-    if (room.settings.isPrivate !== wasPrivate) this.broadcastRooms();
+    if (room.settings.isPrivate !== wasPrivate || room.settings.maxPlayers !== oldMaxPlayers) this.broadcastRooms();
     if (!room.settings.video && room.players.some((p) => p.call)) {
       room.players.forEach((p) => { p.call = null; p.viewers = null; });
       this.sendCallState(room);
@@ -690,6 +759,30 @@ export class MafiaRoom extends DurableObject {
     this.broadcast(roomCode, "room-reset", { roomCode });
     this.broadcastRoomState(roomCode);
     this.broadcastRooms();
+  }
+
+  rematch(ws, socketId, roomCode) {
+    const room = this.rooms.get(roomCode);
+    if (!room) return this.send(ws, "room-deleted", { roomCode });
+    if (room.phase !== "ended") return;
+    if (room.players[0]?.id !== socketId) return this.send(ws, "error", { message: "Only the host can start a rematch" });
+
+    const players = room.players.filter((player) => !player.disconnected);
+    if (players.length < MIN_PLAYERS) {
+      return this.send(ws, "error", { message: `At least ${MIN_PLAYERS} connected players are required to rematch` });
+    }
+    const { errors } = checkSettings(room.settings, players.length);
+    if (errors.length) return this.send(ws, "error", { message: errors[0] });
+
+    this.clearRoomTimer(room);
+    room.players = players;
+    room.players.forEach((player) => { player.role = null; player.isAlive = true; });
+    Object.assign(room, {
+      phase: "lobby", round: 0, nightNumber: 0, timeRemaining: 0,
+      nightActions: {}, votes: {}, skipVotes: new Set(), investigationResults: {}, result: null
+    });
+    this.broadcast(roomCode, "room-reset", { roomCode, players: this.roomPlayers(room) });
+    this.startGame(ws, socketId, roomCode);
   }
 
   startGame(ws, socketId, roomCode) {

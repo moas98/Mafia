@@ -4,6 +4,7 @@
 class App {
     constructor() {
         this.isCreator = false;
+        this.privateRoom = false;
         this.initializeEventListeners();
         this.setupSocketListeners();
     }
@@ -186,8 +187,9 @@ class App {
             uiManager.hideVotingDialog();
         });
         const privateSwitch = document.getElementById('private-room-switch');
+        privateSwitch?.setAttribute('aria-checked', String(this.privateRoom));
         privateSwitch?.addEventListener('click', () => {
-            this.privateRoom = !this.privateRoom;
+            this.privateRoom = privateSwitch.getAttribute('aria-checked') !== 'true';
             privateSwitch.setAttribute('aria-checked', String(this.privateRoom));
         });
         document.getElementById('player-name-create')?.addEventListener('keypress', (e) => {
@@ -199,6 +201,7 @@ class App {
         if (playAgainBtn) {
             playAgainBtn.addEventListener('click', () => this.handlePlayAgain());
         }
+        document.getElementById('return-lobby-btn')?.addEventListener('click', () => this.handleReturnToLobby());
         document.getElementById('end-leave-btn')?.addEventListener('click', () => this.handleLeaveRoom());
 
         // Skip round button (host or vote mode)
@@ -635,9 +638,13 @@ class App {
             if (!this.isCreator) roomSettings.sync({ settings: data.settings });
         });
 
-        // Host chose to play again: same room, back to the lobby
-        socketClient.on('room-reset', () => {
+        // Host reset the room or began a rematch with the same players
+        socketClient.on('room-reset', (data = {}) => {
             this.resetRound();
+            if (Array.isArray(data.players)) {
+                gameState.updatePlayers(data.players);
+                uiManager.updatePlayersList(data.players, this.isCreator);
+            }
             uiManager.showScreen('lobby');
         });
 
@@ -646,6 +653,25 @@ class App {
             if (data.players && Array.isArray(data.players)) {
                 gameState.updatePlayers(data.players);
                 uiManager.updatePlayersList(data.players, this.isCreator);
+            }
+        });
+
+        socketClient.on('room-membership-updated', (data) => {
+            if (data?.roomCode !== gameState.roomCode || !Array.isArray(data.players)) return;
+            const previousById = new Map(gameState.players.filter(player => player.id).map(player => [player.id, player]));
+            const previousByName = new Map(gameState.players.map(player => [player.name, player]));
+            const players = data.players.map(player => {
+                const previous = previousById.get(player.id) || previousByName.get(player.name) || {};
+                return { ...previous, ...player, role: player.role ?? previous.role ?? null };
+            });
+
+            this.isCreator = data.hostId === gameState.playerId;
+            gameState.updatePlayers(players);
+            roomSettings.sync({ isHost: this.isCreator, playerCount: players.length });
+            uiManager.updateEndActions(this.isCreator);
+            uiManager.updatePlayersList(players, this.isCreator);
+            if (uiManager.currentScreen === 'game') {
+                uiManager.renderPlayerCards(players, gameState.playerId);
             }
         });
 
@@ -874,6 +900,8 @@ class App {
     handleCreateRoom() {
         const playerName = document.getElementById('player-name-create')?.value.trim();
         const statusEl = document.getElementById('create-room-status');
+        const isPrivate = document.getElementById('private-room-switch')?.getAttribute('aria-checked') === 'true';
+        this.privateRoom = isPrivate;
         
         if (!playerName || playerName.length < 2) {
             if (statusEl) {
@@ -895,13 +923,13 @@ class App {
         }
 
         // FIXED: Ensure socket is connected before creating room
-        this.ensureConnectedAndCreateRoom(roomCode, playerName, statusEl);
+        this.ensureConnectedAndCreateRoom(roomCode, playerName, statusEl, isPrivate);
     }
 
     /**
      * Ensure socket is connected, then create room
      */
-    ensureConnectedAndCreateRoom(roomCode, playerName, statusEl) {
+    ensureConnectedAndCreateRoom(roomCode, playerName, statusEl, isPrivate = this.privateRoom) {
         // Ensure socket exists
         if (!socketClient.ws) {
             console.log('⏳ Socket not initialized, connecting...');
@@ -933,7 +961,7 @@ class App {
                 }
                 
                 // Now create the room
-                socketClient.createRoom(roomCode, playerName, this.privateRoom);
+                socketClient.createRoom(roomCode, playerName, isPrivate);
             });
         } else {
             // Socket is already connected, create room immediately
@@ -945,7 +973,7 @@ class App {
                 statusEl.textContent = `Creating room ${roomCode}...`;
             }
             
-            socketClient.createRoom(roomCode, playerName, this.privateRoom);
+            socketClient.createRoom(roomCode, playerName, isPrivate);
         }
     }
 
@@ -1345,6 +1373,10 @@ class App {
      * Handle play again
      */
     handlePlayAgain() {
+        socketClient.send('rematch', { roomCode: gameState.roomCode });
+    }
+
+    handleReturnToLobby() {
         socketClient.send('play-again', { roomCode: gameState.roomCode });
     }
 

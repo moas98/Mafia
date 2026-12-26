@@ -5,6 +5,7 @@ class GameState {
   constructor(roomCode) {
     this.roomCode = roomCode;
     this.phase = 'lobby'; // 'lobby' | 'night' | 'day'
+    this.settings = { isPrivate: false, maxPlayers: 0 };
     this.players = [];
     this.nightActions = {};
     this.investigationResults = {}; // { [playerId]: true (mafia) | false (not mafia) } — persisted for officer
@@ -88,10 +89,39 @@ class GameState {
     if (this.phase !== 'lobby') return false;
     if (this.players.length < 3) return false; // Minimum 3 players
     
+    this.winner = null;
     this.assignRoles();
     this.round = 1;
     this.transitionToNight({ firstNight: true });
     return true;
+  }
+
+  resetForLobby() {
+    this.players = this.players.filter(player => !player.disconnected);
+    this.players.forEach(player => {
+      player.role = null;
+      player.isAlive = true;
+      player.votes = 0;
+    });
+    this.phase = 'lobby';
+    this.nightActions = {};
+    this.investigationResults = {};
+    this.votes = {};
+    this.dayVoteCount = {};
+    this.dayHasVoted = {};
+    this.round = 0;
+    this.nightNumber = 0;
+    this.phaseTimer = null;
+    this.timeRemaining = 0;
+    this.winner = null;
+  }
+
+  promoteConnectedHost() {
+    const hostIndex = this.players.findIndex(player => player.id && !player.disconnected);
+    if (hostIndex > 0) {
+      this.players.unshift(...this.players.splice(hostIndex, 1));
+    }
+    return this.players[0]?.id && !this.players[0].disconnected ? this.players[0] : null;
   }
 
   /**

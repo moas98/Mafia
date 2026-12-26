@@ -12,9 +12,10 @@ class GameManager {
    * @param {string} roomCode - Room code
    * @returns {GameState} New game state
    */
-  createRoom(roomCode) {
+  createRoom(roomCode, settings = {}) {
     const GameState = require('./GameState');
     const gameState = new GameState(roomCode);
+    gameState.settings = { ...gameState.settings, ...settings };
     this.rooms.set(roomCode, gameState);
     return gameState;
   }
@@ -68,6 +69,8 @@ class GameManager {
     }
 
     if (gameState.phase === 'lobby') {
+      const limit = gameState.settings.maxPlayers || 0;
+      if (limit && gameState.players.length >= limit) return null;
       gameState.addPlayer(playerId, playerName);
       this.playerRooms.set(playerId, roomCode);
       console.log(`✅ Player ${playerName} (${playerId}) joined room ${roomCode}`);
@@ -121,12 +124,14 @@ class GameManager {
   getAvailableRooms() {
     const rooms = [];
     this.rooms.forEach((gameState, roomCode) => {
+      if (gameState.settings.isPrivate) return;
+      const maxPlayers = gameState.settings.maxPlayers || null;
       rooms.push({
         roomCode: roomCode,
         phase: gameState.phase,
         playerCount: gameState.players.length,
-        maxPlayers: 10, // Can be made configurable
-        canJoin: gameState.phase === 'lobby'
+        maxPlayers,
+        canJoin: gameState.phase === 'lobby' && (!maxPlayers || gameState.players.length < maxPlayers)
       });
     });
     return rooms;
@@ -165,18 +170,20 @@ class GameManager {
   getRoomInfo(roomCode) {
     const gameState = this.getRoom(roomCode);
     if (!gameState) return null;
+    const maxPlayers = gameState.settings.maxPlayers || null;
 
     return {
       roomCode: roomCode,
       phase: gameState.phase,
       playerCount: gameState.players.length,
+      maxPlayers,
       players: gameState.players.map(p => ({
         id: p.id,
         name: p.name,
         isAlive: p.isAlive,
         disconnected: p.disconnected === true
       })),
-      canJoin: gameState.phase === 'lobby'
+      canJoin: gameState.phase === 'lobby' && (!maxPlayers || gameState.players.length < maxPlayers)
     };
   }
 }

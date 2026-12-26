@@ -1,7 +1,7 @@
 /**
  * Lobby settings panel. The host edits; everyone else sees the same values read-only.
  */
-import { DEFAULT_SETTINGS, LIMITS, sanitizeSettings, roleCounts, checkSettings } from './rules.js?v=14';
+import { DEFAULT_SETTINGS, LIMITS, sanitizeSettings, roleCounts, checkSettings } from './rules.js?v=16';
 
 const STORAGE_KEY = 'mafia_settings';
 
@@ -11,6 +11,7 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const FIELDS = [
     { group: 'Room' },
     { key: 'isPrivate', type: 'toggle', label: 'Private room', info: 'Hidden from Open rooms. Friends join with the code.' },
+    { key: 'maxPlayers', type: 'stepper', label: 'Player limit', info: 'No limit by default. Increase to cap how many players can join.' },
     { group: 'Roles' },
     { key: 'mafia', role: 'mafia', type: 'stepper', label: 'Mafia', info: 'Choose a victim together each night.' },
     { key: 'detectives', role: 'detective', type: 'stepper', label: 'Officers', info: 'Learn whether one player is mafia each night.' },
@@ -142,7 +143,14 @@ class RoomSettings {
             const counts = roleCounts(next, this.playerCount);
             Object.assign(next, { autoRoles: false, mafia: counts.mafia, detectives: counts.detective, doctors: counts.doctor });
         }
-        next[field.key] += direction * LIMITS[field.key].step;
+        if (field.key === 'maxPlayers') {
+            next.maxPlayers = next.maxPlayers === 0
+                ? (direction > 0 ? LIMITS.maxPlayers.min : 0)
+                : next.maxPlayers + direction * LIMITS.maxPlayers.step;
+            if (next.maxPlayers > 0 && next.maxPlayers < LIMITS.maxPlayers.min) next.maxPlayers = 0;
+        } else {
+            next[field.key] += direction * LIMITS[field.key].step;
+        }
         this.save(next);
     }
 
@@ -174,6 +182,8 @@ class RoomSettings {
 
     render() {
         const { current, isHost } = this;
+        const playerLimit = document.getElementById('player-limit');
+        if (playerLimit) playerLimit.textContent = current.maxPlayers || 'No limit';
         for (const field of FIELDS) {
             const control = this.controls[field.key];
             if (!control) continue;
@@ -181,8 +191,11 @@ class RoomSettings {
                 const value = this.valueOf(field);
                 const { min, max } = LIMITS[field.key];
                 const timeLocked = field.key.endsWith('Seconds') && current.noTimer;
-                control.value.textContent = field.key.endsWith('Seconds') ? (timeLocked ? 'Off' : formatTime(value)) : value;
-                control.minus.disabled = !isHost || timeLocked || value <= min;
+                const unlimited = field.key === 'maxPlayers' && value === 0;
+                control.value.textContent = field.key.endsWith('Seconds')
+                    ? (timeLocked ? 'Off' : formatTime(value))
+                    : (unlimited ? 'No limit' : value);
+                control.minus.disabled = !isHost || timeLocked || (field.key === 'maxPlayers' ? unlimited : value <= min);
                 control.plus.disabled = !isHost || timeLocked || value >= max;
             } else if (field.type === 'toggle') {
                 control.button.setAttribute('aria-checked', String(current[field.key]));
@@ -204,6 +217,7 @@ class RoomSettings {
             : 'Only the host can change these.';
         document.getElementById('settings-summary').textContent = [
             ...(current.isPrivate ? ['private'] : []),
+            current.maxPlayers ? `up to ${current.maxPlayers} players` : 'unlimited players',
             `${counts.mafia} mafia`,
             plural(counts.detective, 'officer'),
             plural(counts.doctor, 'doctor'),

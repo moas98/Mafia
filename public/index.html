@@ -15,7 +15,7 @@
         href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&family=Josefin+Sans:wght@400;600;700&display=swap"
         rel="stylesheet">
     <link href="https://fonts.googleapis.com/icon?family=Material+Icons&display=block" rel="stylesheet">
-    <link rel="stylesheet" href="/css/styles.css?v=14">
+    <link rel="stylesheet" href="/css/styles.css?v=17">
 </head>
 
 <body data-screen="landing" data-phase="lobby">
@@ -23,11 +23,22 @@
 
     <!-- Online players (hidden during a game) -->
     <header class="online-header">
-        <span class="stat"><span class="live-dot" aria-hidden="true"></span><span id="online-count">0</span>
-            online</span>
-        <span class="stat stat-room"><span id="room-online-count">0</span> in your room</span>
-        <button id="help-btn" type="button" class="btn-text"><span class="material-icons"
-                aria-hidden="true">help_outline</span>How to play</button>
+        <div class="online-header-stats">
+            <span class="stat"><span class="live-dot" aria-hidden="true"></span><span id="online-count">0</span>
+                online</span>
+            <span class="stat stat-room"><span id="room-online-count">0</span> in your room</span>
+        </div>
+        <div id="online-header-actions" class="online-header-actions">
+            <button id="lobby-music-toggle" type="button" class="music-toggle" aria-pressed="true"
+                aria-label="Turn music off" title="Turn music off">
+                <span class="material-icons" aria-hidden="true">music_note</span>
+                <span id="lobby-music-label">Music on</span>
+            </button>
+            <button id="help-btn" type="button" class="btn-text" aria-label="How to play" title="How to play">
+                <span class="material-icons" aria-hidden="true">help_outline</span>
+                <span class="help-label">How to play</span>
+            </button>
+        </div>
     </header>
 
     <!-- Landing -->
@@ -58,7 +69,8 @@
                     <div class="setting private-choice">
                         <div class="setting-text">
                             <span class="setting-label" id="private-room-label">Private room</span>
-                            <span class="setting-info" id="private-room-info">Hidden from Open rooms. Friends join with the
+                            <span class="setting-info" id="private-room-info">Hidden from Open rooms. Friends join with
+                                the
                                 code.</span>
                         </div>
                         <button id="private-room-switch" type="button" class="switch" role="switch" aria-checked="false"
@@ -80,8 +92,8 @@
                         </button>
                     </div>
                     <label class="field-label" for="player-name-input">Your name</label>
-                    <input type="text" id="player-name-input" maxlength="20" class="input-field"
-                        autocomplete="nickname" enterkeyhint="go">
+                    <input type="text" id="player-name-input" maxlength="20" class="input-field" autocomplete="nickname"
+                        enterkeyhint="go">
                     <button id="join-btn" type="button" class="btn btn-primary btn-block">Join game</button>
                     <div id="room-status-display" class="room-status" role="status"></div>
                 </div>
@@ -104,58 +116,60 @@
     <div id="lobby-screen" class="screen">
         <div class="card lobby-card">
             <div class="lobby-main">
-            <h2 class="card-title">Waiting room</h2>
-            <div id="lobby-player-badge" class="player-badge hidden" aria-label="Your player name"></div>
+                <h2 class="card-title">Waiting room</h2>
+                <div id="lobby-player-badge" class="player-badge hidden" aria-label="Your player name"></div>
 
-            <button id="copy-room-code" type="button" class="room-code-display" aria-label="Copy room code">
-                <span id="room-code-display" class="code">------</span>
-                <span class="copy-hint"><span class="material-icons" aria-hidden="true">content_copy</span>Tap to copy
-                    and share</span>
-            </button>
-
-            <div class="section-head">
-                <h3>Players <span class="count-pill"><span id="player-count">0</span>/10</span></h3>
-                <button id="refresh-players-btn" type="button" class="btn-icon" aria-label="Refresh players"
-                    title="Refresh players">
-                    <span class="material-icons" aria-hidden="true">refresh</span>
+                <button id="copy-room-code" type="button" class="room-code-display" aria-label="Copy room code">
+                    <span id="room-code-display" class="code">------</span>
+                    <span class="copy-hint"><span class="material-icons" aria-hidden="true">content_copy</span>Tap to
+                        copy
+                        and share</span>
                 </button>
-            </div>
-            <ul id="players-list" class="players-list"></ul>
-            <div id="banned-section" class="banned-section hidden">
+
                 <div class="section-head">
-                    <h3>Banned <span class="count-pill" id="banned-count">0</span></h3>
+                    <h3>Players <span class="count-pill"><span id="player-count">0</span>/<span id="player-limit">No
+                                limit</span></span></h3>
+                    <button id="refresh-players-btn" type="button" class="btn-icon" aria-label="Refresh players"
+                        title="Refresh players">
+                        <span class="material-icons" aria-hidden="true">refresh</span>
+                    </button>
                 </div>
-                <ul id="banned-list" class="players-list"></ul>
-            </div>
-            <div class="call-slot" data-call-slot="lobby"></div>
+                <ul id="players-list" class="players-list"></ul>
+                <div id="banned-section" class="banned-section hidden">
+                    <div class="section-head">
+                        <h3>Banned <span class="count-pill" id="banned-count">0</span></h3>
+                    </div>
+                    <ul id="banned-list" class="players-list"></ul>
+                </div>
+                <div class="call-slot" data-call-slot="lobby"></div>
 
             </div>
 
             <div class="lobby-settings">
-            <div class="section-head settings-head">
-                <h3>Game settings</h3>
-                <button id="settings-reset" type="button" class="btn-text">Reset to defaults</button>
-            </div>
-            <details id="settings-panel" class="settings-panel">
-                <summary>
-                    <span id="settings-summary"></span>
-                    <span class="material-icons" aria-hidden="true">expand_more</span>
-                </summary>
-                <p id="settings-who" class="panel-hint"></p>
-                <div id="settings-fields"></div>
-            </details>
+                <div class="section-head settings-head">
+                    <h3>Game settings</h3>
+                    <button id="settings-reset" type="button" class="btn-text">Reset to defaults</button>
+                </div>
+                <details id="settings-panel" class="settings-panel">
+                    <summary>
+                        <span id="settings-summary"></span>
+                        <span class="material-icons" aria-hidden="true">expand_more</span>
+                    </summary>
+                    <p id="settings-who" class="panel-hint"></p>
+                    <div id="settings-fields"></div>
+                </details>
             </div>
 
             <div class="lobby-footer">
-            <div id="settings-alerts" class="settings-alerts" aria-live="polite"></div>
-            <p id="waiting-message" class="waiting-message" role="status">Waiting for players to join</p>
+                <div id="settings-alerts" class="settings-alerts" aria-live="polite"></div>
+                <p id="waiting-message" class="waiting-message" role="status">Waiting for players to join</p>
 
-            <div class="lobby-actions">
-                <div id="start-game-section" class="hidden">
-                    <button id="start-game-btn" type="button" class="btn btn-primary btn-block">Start game</button>
+                <div class="lobby-actions">
+                    <div id="start-game-section" class="hidden">
+                        <button id="start-game-btn" type="button" class="btn btn-primary btn-block">Start game</button>
+                    </div>
+                    <button id="leave-room-btn" type="button" class="btn btn-ghost btn-block">Leave room</button>
                 </div>
-                <button id="leave-room-btn" type="button" class="btn btn-ghost btn-block">Leave room</button>
-            </div>
             </div>
         </div>
     </div>
@@ -169,14 +183,15 @@
                     <span class="material-icons" aria-hidden="true">logout</span>
                 </button>
                 <span id="room-code-header" class="room-code-small">------</span>
-                <div id="game-player-badge" class="player-badge player-badge-compact hidden" aria-label="Your player name"></div>
+                <div id="game-player-badge" class="player-badge player-badge-compact hidden"
+                    aria-label="Your player name"></div>
             </div>
             <div id="phase-indicator" class="phase-indicator">
                 <span class="material-icons phase-icon" id="phase-icon" aria-hidden="true">nights_stay</span>
                 <span id="phase-text">Lobby</span>
                 <span id="timer" class="timer" role="timer">--:--</span>
             </div>
-            <div class="header-right">
+            <div id="game-header-actions" class="header-right">
                 <span id="round-number" class="round"></span>
                 <button id="call-header-btn" type="button" class="btn-icon hidden" aria-label="Join video call"
                     title="Join video call">
@@ -206,7 +221,8 @@
                     <div id="night-actions" class="hidden">
                         <h3 id="night-title">Your move</h3>
                         <p id="night-no-actions-msg" class="panel-hint hidden">No special actions tonight.</p>
-                        <p id="night-action-used-msg" class="panel-hint is-done hidden">Done. Your action is locked in for
+                        <p id="night-action-used-msg" class="panel-hint is-done hidden">Done. Your action is locked in
+                            for
                             tonight.</p>
                         <div id="detective-action" class="action-section hidden">
                             <p class="panel-hint">Choose one player to investigate.</p>
@@ -233,7 +249,8 @@
                         <button id="submit-vote-btn" type="button" class="btn btn-primary btn-block">Skip vote</button>
                     </div>
 
-                    <button id="skip-round-btn" type="button" class="btn btn-ghost btn-block skip-round-btn hidden"></button>
+                    <button id="skip-round-btn" type="button"
+                        class="btn btn-ghost btn-block skip-round-btn hidden"></button>
                 </div>
             </div>
 
@@ -345,11 +362,15 @@
             <h2 id="end-title" class="end-title">Game over</h2>
             <p id="end-message" class="end-message"></p>
             <div id="end-role-display" class="end-role-display"></div>
+            <h3 class="end-players-title">Final roles</h3>
             <ul id="end-players" class="players-list end-players"></ul>
             <div class="call-slot" data-call-slot="end"></div>
             <div class="lobby-actions">
                 <button id="play-again-btn" type="button" class="btn btn-primary btn-block">Play again</button>
-                <p id="end-waiting" class="waiting-message hidden">Waiting for the host to start another game</p>
+                <button id="return-lobby-btn" type="button" class="btn btn-ghost btn-block">Return to lobby to change
+                    settings</button>
+                <p id="end-waiting" class="waiting-message hidden">Waiting for the host to rematch or return to the
+                    lobby</p>
                 <button id="end-leave-btn" type="button" class="btn btn-ghost btn-block">Leave room</button>
             </div>
         </div>
@@ -402,6 +423,18 @@
                 night.</li>
             <li>If you lose connection, reopen this tab to get back in.</li>
         </ul>
+        <h3>Music credits</h3>
+        <p>Music by Kevin MacLeod (<a href="https://incompetech.com" target="_blank"
+                rel="noopener noreferrer">incompetech.com</a>). Licensed under
+            <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">Creative
+                Commons: By Attribution 4.0</a>.
+        </p>
+        <ul>
+            <li>Lobby: "Covert Affair"</li>
+            <li>Day: "Investigations"</li>
+            <li>Night: "Darkest Child"</li>
+            <li>Reveal: "Heroic Age"</li>
+        </ul>
     </dialog>
 
     <!-- Video call: one element, moved to whichever screen is showing -->
@@ -426,12 +459,13 @@
 
     <script src="/js/socket.js?v=14"></script>
     <script src="/js/game.js?v=14"></script>
-    <script src="/js/ui.js?v=14"></script>
+    <script src="/js/gameMusic.js?v=18"></script>
+    <script src="/js/ui.js?v=19"></script>
     <script src="/js/voice.js?v=14"></script>
     <script src="/js/relay.js?v=14"></script>
     <script src="/js/video.js?v=14"></script>
-    <script src="/js/app.js?v=14"></script>
-    <script type="module" src="/js/settings.js?v=14"></script>
+    <script src="/js/app.js?v=17"></script>
+    <script type="module" src="/js/settings.js?v=15"></script>
 </body>
 
 </html>

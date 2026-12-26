@@ -134,13 +134,100 @@ body[data-screen='game'][data-phase='day'] .backdrop::after {
 
 /* ---------- Top bar and footer ---------- */
 .online-header {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    justify-content: space-between;
-    gap: 16px;
+    gap: 12px;
     padding: calc(6px + var(--safe-t)) calc(20px + var(--safe-r)) 6px calc(20px + var(--safe-l));
     font-size: 14px;
     color: var(--muted);
+}
+
+.online-header-stats,
+.online-header-actions {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+}
+
+.online-header-stats {
+    gap: 16px;
+}
+
+.online-header-actions {
+    gap: 8px;
+}
+
+.music-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-height: 40px;
+    padding: 0 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--muted);
+    font-size: 14px;
+    font-weight: 600;
+    white-space: nowrap;
+    transition: background-color 0.2s, border-color 0.2s, color 0.2s;
+}
+
+.music-toggle .material-icons {
+    font-size: 19px;
+}
+
+.music-toggle[aria-pressed='true'] {
+    border-color: var(--crimson-deep);
+    color: var(--text);
+}
+
+.music-toggle[aria-pressed='true'] .material-icons {
+    color: var(--crimson-text);
+}
+
+.music-toggle:active {
+    transform: scale(0.97);
+}
+
+@media (max-width: 480px) {
+    .online-header {
+        gap: 8px;
+        padding-right: calc(12px + var(--safe-r));
+        padding-left: calc(12px + var(--safe-l));
+    }
+
+    .online-header-stats {
+        gap: 8px;
+    }
+
+    .online-header-actions {
+        gap: 4px;
+    }
+
+    .online-header #help-btn {
+        width: 40px;
+        min-width: 40px;
+        justify-content: center;
+        padding: 0;
+    }
+
+    .help-label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+    }
+}
+
+@media (max-width: 360px) {
+    .online-header .stat-room {
+        display: none;
+    }
 }
 
 .stat {
@@ -932,6 +1019,52 @@ body[data-screen='game'] .footer {
 .end-players {
     margin-bottom: 20px;
     text-align: left;
+    max-height: min(38vh, 320px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-right: 4px;
+}
+
+.end-players-title {
+    margin: 0 0 8px;
+    font-size: 18px;
+    text-align: left;
+}
+
+.end-player {
+    min-height: 52px;
+    gap: 8px;
+}
+
+.end-player.is-winner {
+    box-shadow: inset 3px 0 var(--green-text);
+}
+
+.end-player.is-winner.is-mafia-winner {
+    box-shadow: inset 3px 0 var(--crimson-text);
+}
+
+.end-player .player-list-tag {
+    flex: none;
+    max-width: 42%;
+    text-align: right;
+    overflow-wrap: anywhere;
+}
+
+.player-list-winner {
+    flex: none;
+    padding: 2px 7px;
+    border: 1px solid var(--green-text);
+    border-radius: 999px;
+    color: var(--green-text);
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1.4;
+}
+
+.player-list-winner.is-mafia {
+    border-color: var(--crimson-text);
+    color: var(--crimson-text);
 }
 
 .player-list-tag.is-mafia {
@@ -2021,7 +2154,7 @@ body[data-screen='game'] .footer {
 }
 
 .end-role-display .role-card-image {
-    width: min(210px, 60%);
+    width: min(150px, 42%);
     height: auto;
     margin: 0 auto 24px;
     border-radius: 14px;
@@ -2140,6 +2273,21 @@ body[data-screen='game'] .footer {
     .room-code-small,
     .header-right .round {
         display: none;
+    }
+
+    .game-header .music-toggle {
+        width: 40px;
+        min-width: 40px;
+        padding: 0;
+    }
+
+    .game-header #lobby-music-label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
     }
 }
 

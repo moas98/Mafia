@@ -7,6 +7,8 @@ class UIManager {
         this.unreadChat = 0;
         this.renderedPlayers = new Map(); // id -> { isAlive, votes } from the last card render
         this.phaseDuration = 0;
+        this.gameMusic = new GameMusic();
+        this.gameMusic.setPhase('lobby');
     }
 
     /**
@@ -43,6 +45,7 @@ class UIManager {
      */
     updateEndActions(isHost) {
         document.getElementById('play-again-btn')?.classList.toggle('hidden', !isHost);
+        document.getElementById('return-lobby-btn')?.classList.toggle('hidden', !isHost);
         document.getElementById('end-waiting')?.classList.toggle('hidden', isHost);
     }
 
@@ -143,6 +146,15 @@ class UIManager {
             }
             this.currentScreen = screenName;
             document.body.dataset.screen = screenName;
+            const screenPhase = screenName === 'landing' || screenName === 'lobby'
+                ? 'lobby'
+                : screenName === 'end'
+                    ? 'end'
+                    : screenName === 'game' && ['day', 'night'].includes(gameState.phase)
+                        ? gameState.phase
+                        : null;
+            this.gameMusic.placeControl(screenName === 'game');
+            this.gameMusic.setPhase(screenPhase);
             videoCall.refresh();
             console.log('✅ Screen switched to:', screenName);
         } else {
@@ -314,6 +326,8 @@ class UIManager {
         } else {
             console.error('❌ Player count element not found!');
         }
+        const playerLimit = document.getElementById('player-limit');
+        if (playerLimit) playerLimit.textContent = roomSettings.current.maxPlayers || 'No limit';
 
         if (startSection) {
             if (isCreator && players.length >= 3) {
@@ -596,6 +610,7 @@ class UIManager {
      * @param {number} [nightNumber] - Current night number (1, 2, 3...)
      */
     updatePhaseIndicator(phase, timeRemaining, nightNumber) {
+        this.gameMusic.setPhase(phase);
         const phaseText = document.getElementById('phase-text');
         const timer = document.getElementById('timer');
         const indicator = document.getElementById('phase-indicator');
@@ -1018,15 +1033,23 @@ class UIManager {
         if (roster) {
             roster.innerHTML = '';
             players.forEach(player => {
+                const isWinner = (winner === 'mafia' && player.role === 'mafia') ||
+                    (winner === 'citizens' && player.role !== 'mafia');
                 const li = document.createElement('li');
-                li.className = 'player-list-item';
+                li.className = `player-list-item end-player${isWinner ? ' is-winner' : ''}${isWinner && winner === 'mafia' ? ' is-mafia-winner' : ''}`;
                 const name = document.createElement('span');
                 name.className = 'player-list-name';
                 name.textContent = player.name;
                 const tag = document.createElement('span');
                 tag.className = `player-list-tag${player.role === 'mafia' ? ' is-mafia' : ''}`;
-                tag.textContent = this.roleName(player.role) + (player.isAlive ? '' : ', eliminated');
+                tag.textContent = (this.roleName(player.role) || 'Unknown') + (player.isAlive ? '' : ', eliminated');
                 li.append(this.createAvatar(player.name), name, tag);
+                if (isWinner) {
+                    const winnerTag = document.createElement('span');
+                    winnerTag.className = `player-list-winner${winner === 'mafia' ? ' is-mafia' : ''}`;
+                    winnerTag.textContent = 'Winner';
+                    li.appendChild(winnerTag);
+                }
                 roster.appendChild(li);
             });
         }
@@ -1112,9 +1135,8 @@ class UIManager {
             
             const details = document.createElement('div');
             details.className = 'room-item-details';
-            details.innerHTML = `
-                <span>${room.playerCount} of ${room.maxPlayers} players</span>
-            `;
+            const capacity = room.maxPlayers ? ` of ${room.maxPlayers}` : '';
+            details.innerHTML = `<span>${room.playerCount}${capacity} ${room.playerCount === 1 ? 'player' : 'players'}</span>`;
             
             info.appendChild(code);
             info.appendChild(details);

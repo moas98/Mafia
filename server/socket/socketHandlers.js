@@ -5,6 +5,7 @@ const GameManager = require('../game/GameManager');
 const RoleManager = require('../game/RoleManager');
 const WinCondition = require('../game/WinCondition');
 const { v4: uuidv4 } = require('uuid');
+const DISCONNECT_GRACE_MS = 30000;
 
 /**
  * Normalize any ws message payload to a UTF-8 string.
@@ -86,6 +87,7 @@ class SocketHandlers {
     this.wss = wss;
     this.gameManager = new GameManager();
     this.phaseTimers = new Map(); // roomCode -> timer
+    this.disconnectTimers = new Map(); // player record -> reconnect grace timer
     this.onlinePlayers = new Map(); // socket -> socketId
     this.socketRooms = new Map(); // socketId -> Set of roomCodes
     this.roomSockets = new Map(); // roomCode -> Set of sockets
@@ -189,8 +191,17 @@ class SocketHandlers {
       case 'join-room':
         this.handleJoinRoom(ws, socketId, eventData);
         break;
+      case 'update-settings':
+        this.handleUpdateSettings(ws, socketId, eventData);
+        break;
       case 'start-game':
         this.handleStartGame(ws, socketId, eventData);
+        break;
+      case 'play-again':
+        this.handleReturnToLobby(ws, socketId, eventData);
+        break;
+      case 'rematch':
+        this.handleRematch(ws, socketId, eventData);
         break;
       case 'night-action':
         this.handleNightAction(ws, socketId, eventData);
@@ -345,7 +356,7 @@ class SocketHandlers {
     console.log(`🆕 [${socketId}] Creating room ${normalizedCode} as ${playerName}`);
     
     // Create the room
-    const gameState = this.gameManager.createRoom(normalizedCode);
+    const gameState = this.gameManager.createRoom(normalizedCode, { isPrivate: data.isPrivate === true });
     
     // Now join the player to the room they just created
     const joinedGameState = this.gameManager.joinRoom(socketId, normalizedCode, playerName);
@@ -382,7 +393,8 @@ class SocketHandlers {
       const roomJoinedData = {
         isCreator: isCreator,
         players: playersList,
-        roomCode: normalizedCode
+        roomCode: normalizedCode,
+        settings: joinedGameState.settings
       };
       this.send(ws, 'room-joined', roomJoinedData);
       console.log(`✅ [${socketId}] room-joined event sent`);
@@ -444,14 +456,19 @@ class SocketHandlers {
     console.log(`✅ [${socketId}] Room found: ${actualRoomCode} (searched for: ${normalizedCode})`);
     
     const existingRoom = this.gameManager.getRoom(actualRoomCode);
+    const reconnectingPlayer = existingRoom?.getDisconnectedPlayerByName(playerName);
     // If game already started, only allow rejoin (disconnected player with same name)
     if (existingRoom && existingRoom.phase !== 'lobby') {
-      const disconnected = existingRoom.getDisconnectedPlayerByName(playerName);
-      if (!disconnected) {
+      if (!reconnectingPlayer) {
         console.error(`❌ [${socketId}] Room ${actualRoomCode} is in ${existingRoom.phase} - cannot join (not a rejoin)`);
         this.send(ws, 'error', { message: 'Could not join room. Game may have already started.' });
         return;
       }
+    }
+    const maxPlayers = existingRoom?.settings.maxPlayers || 0;
+    if (!reconnectingPlayer && maxPlayers && existingRoom.players.length >= maxPlayers) {
+      this.send(ws, 'error', { message: 'Room is full' });
+      return;
     }
 
     console.log(`🔄 [${socketId}] Joining room ${actualRoomCode} as ${playerName}`);
@@ -462,6 +479,7 @@ class SocketHandlers {
       this.send(ws, 'error', { message: 'No room with this code' });
       return;
     }
+    if (reconnectingPlayer) this.clearDisconnectTimer(reconnectingPlayer);
 
     console.log(`✅ [${socketId}] Successfully joined room ${actualRoomCode}`);
     console.log(`👥 Room ${actualRoomCode} now has ${gameState.players.length} players:`, 
@@ -495,7 +513,8 @@ class SocketHandlers {
       const roomJoinedData = {
         isCreator: isCreator,
         players: playersList,
-        roomCode: actualRoomCode
+        roomCode: actualRoomCode,
+        settings: gameState.settings
       };
       this.send(ws, 'room-joined', roomJoinedData);
       console.log(`✅ [${socketId}] room-joined event sent`);
@@ -509,6 +528,8 @@ class SocketHandlers {
       
       console.log(`📤 Broadcasting player-joined to room ${actualRoomCode} with ${playersList.length} players`);
       this.broadcastToRoom(actualRoomCode, 'player-joined', playerJoinedData);
+
+      this.broadcastRoomMembership(actualRoomCode, gameState);
       
       console.log(`✅ player-joined event broadcasted to room ${actualRoomCode}`);
       
@@ -520,6 +541,56 @@ class SocketHandlers {
       console.error(`❌ Error in handleJoinRoom:`, error);
       this.send(ws, 'error', { message: 'Failed to join room: ' + error.message });
     }
+  }
+
+  clearDisconnectTimer(player) {
+    const timer = this.disconnectTimers.get(player);
+    if (timer) clearTimeout(timer);
+    this.disconnectTimers.delete(player);
+  }
+
+  broadcastRoomMembership(roomCode, gameState) {
+    const firstPlayer = gameState.players[0];
+    this.broadcastToRoom(roomCode, 'room-membership-updated', {
+      roomCode,
+      hostId: firstPlayer && !firstPlayer.disconnected ? firstPlayer.id : null,
+      players: gameState.players.map(player => ({
+        id: player.id,
+        name: player.name,
+        role: player.role,
+        isAlive: player.isAlive !== undefined ? player.isAlive : true,
+        votes: player.votes || 0,
+        disconnected: player.disconnected === true
+      }))
+    });
+  }
+
+  scheduleDisconnectExpiry(roomCode, player) {
+    this.clearDisconnectTimer(player);
+    const timer = setTimeout(() => {
+      if (this.disconnectTimers.get(player) !== timer) return;
+      this.disconnectTimers.delete(player);
+      const gameState = this.gameManager.getRoom(roomCode);
+      if (!gameState || !player.disconnected) return;
+
+      gameState.players = gameState.players.filter(existing => existing !== player);
+      gameState.promoteConnectedHost();
+      if (gameState.players.length === 0) {
+        const phaseTimer = this.phaseTimers.get(roomCode);
+        if (phaseTimer) clearInterval(phaseTimer);
+        this.phaseTimers.delete(roomCode);
+        this.gameManager.removeRoom(roomCode);
+        this.broadcastRoomsList();
+        this.broadcast('room-deleted', { roomCode, message: 'This room expired after all players disconnected.' });
+        return;
+      }
+
+      this.broadcastRoomMembership(roomCode, gameState);
+      this.broadcastRoomPlayerCount(roomCode);
+      this.broadcastRoomsList();
+    }, DISCONNECT_GRACE_MS);
+    timer.unref?.();
+    this.disconnectTimers.set(player, timer);
   }
 
   /**
@@ -569,6 +640,60 @@ class SocketHandlers {
     this.startPhaseTimer(roomCode);
     // Real-time: room is now "In Game", update Available Rooms for all clients
     this.broadcastRoomsList();
+  }
+
+  handleReturnToLobby(ws, socketId, data) {
+    const { roomCode } = data;
+    const gameState = this.gameManager.getRoom(roomCode);
+    if (!gameState) return this.sendRoomDeleted(ws, roomCode);
+    if (!this.gameManager.isRoomCreator(socketId, roomCode)) {
+      return this.send(ws, 'error', { message: 'Only the room creator can return everyone to the lobby' });
+    }
+    if (gameState.phase !== 'ended') return;
+
+    const timer = this.phaseTimers.get(roomCode);
+    if (timer) clearInterval(timer);
+    this.phaseTimers.delete(roomCode);
+    gameState.resetForLobby();
+    this.broadcastToRoom(roomCode, 'room-reset', {
+      roomCode,
+      players: gameState.players.map(player => ({
+        id: player.id,
+        name: player.name,
+        isAlive: true,
+        disconnected: false
+      }))
+    });
+    this.broadcastRoomPlayerCount(roomCode);
+    this.broadcastRoomsList();
+  }
+
+  handleRematch(ws, socketId, data) {
+    const { roomCode } = data;
+    const gameState = this.gameManager.getRoom(roomCode);
+    if (!gameState) return this.sendRoomDeleted(ws, roomCode);
+    if (!this.gameManager.isRoomCreator(socketId, roomCode)) {
+      return this.send(ws, 'error', { message: 'Only the room creator can start a rematch' });
+    }
+    if (gameState.phase !== 'ended') return;
+    if (gameState.players.filter(player => !player.disconnected).length < 3) {
+      return this.send(ws, 'error', { message: 'At least 3 connected players are required to rematch' });
+    }
+
+    const timer = this.phaseTimers.get(roomCode);
+    if (timer) clearInterval(timer);
+    this.phaseTimers.delete(roomCode);
+    gameState.resetForLobby();
+    this.broadcastToRoom(roomCode, 'room-reset', {
+      roomCode,
+      players: gameState.players.map(player => ({
+        id: player.id,
+        name: player.name,
+        isAlive: true,
+        disconnected: false
+      }))
+    });
+    this.handleStartGame(ws, socketId, { roomCode });
   }
 
   /**
@@ -744,13 +869,20 @@ class SocketHandlers {
     this.send(ws, 'leave-room-confirmed', { roomCode });
     if (!roomCode) return;
 
-    this.gameManager.leaveRoom(socketId);
+    const gameState = this.gameManager.getRoom(roomCode);
+    const player = gameState?.players.find(item => item.id === socketId);
+    if (gameState) {
+      this.clearDisconnectTimer(player);
+      gameState.removePlayer(socketId);
+      gameState.promoteConnectedHost();
+    }
+    this.gameManager.playerRooms.delete(socketId);
     this.removeSocketFromRoom(ws, socketId, roomCode);
     this.broadcastRoomPlayerCount(roomCode);
     this.broadcastRoomsList();
 
     const socketsInRoom = this.roomSockets.get(roomCode);
-    if (!socketsInRoom || socketsInRoom.size === 0) {
+    if (!gameState || gameState.players.length === 0) {
       if (this.phaseTimers.has(roomCode)) {
         clearInterval(this.phaseTimers.get(roomCode));
         this.phaseTimers.delete(roomCode);
@@ -758,6 +890,8 @@ class SocketHandlers {
       this.gameManager.removeRoom(roomCode);
       this.broadcastRoomsList();
       this.broadcast('room-deleted', { roomCode, message: 'This room was closed. Returning to main page.' });
+    } else if (socketsInRoom?.size) {
+      this.broadcastRoomMembership(roomCode, gameState);
     }
   }
 
@@ -883,6 +1017,28 @@ class SocketHandlers {
     }
   }
 
+  handleUpdateSettings(ws, socketId, data) {
+    const roomCode = data?.roomCode;
+    const gameState = roomCode ? this.gameManager.getRoom(roomCode) : null;
+    if (!gameState) return this.sendRoomDeleted(ws, roomCode);
+    if (!this.gameManager.isRoomCreator(socketId, roomCode)) {
+      return this.send(ws, 'error', { message: 'Only the room creator can change settings' });
+    }
+    if (gameState.phase !== 'lobby') {
+      return this.send(ws, 'error', { message: 'Settings can only change in the waiting room' });
+    }
+
+    const incoming = data.settings && typeof data.settings === 'object' ? data.settings : {};
+    const settings = { ...gameState.settings, ...incoming };
+    if (typeof incoming.isPrivate !== 'boolean') settings.isPrivate = gameState.settings.isPrivate;
+    if (Number.isFinite(incoming.maxPlayers)) {
+      settings.maxPlayers = incoming.maxPlayers <= 0 ? 0 : Math.max(3, Math.floor(incoming.maxPlayers));
+    }
+    gameState.settings = settings;
+    this.broadcastToRoom(roomCode, 'settings-updated', { settings });
+    this.broadcastRoomsList();
+  }
+
   /**
    * Handle request for current room state
    */
@@ -925,6 +1081,7 @@ class SocketHandlers {
     const roomStateData = {
       roomCode: targetRoom,
       isCreator: isCreator,
+      settings: gameState.settings,
       players: playersList,
       phase: gameState.phase,
       timeRemaining: gameState.timeRemaining != null ? gameState.timeRemaining : 0,
@@ -992,15 +1149,17 @@ class SocketHandlers {
   }
 
   /**
-   * Handle disconnect
-   * Room stays alive until everyone has left; then the room is removed from the server.
+  * Handle disconnect with a grace period for refresh/reconnect.
    */
   handleDisconnect(ws, socketId) {
     const roomCode = this.gameManager.getPlayerRoom(socketId);
     console.log(`Player disconnected: ${socketId}`);
+    const gameState = roomCode ? this.gameManager.getRoom(roomCode) : null;
+    const disconnectedPlayer = gameState?.players.find(player => player.id === socketId);
     
     // Remove from game room first
     this.gameManager.leaveRoom(socketId);
+    if (roomCode && disconnectedPlayer) this.scheduleDisconnectExpiry(roomCode, disconnectedPlayer);
     
     // Remove from online tracking
     this.onlinePlayers.delete(ws);
@@ -1012,17 +1171,17 @@ class SocketHandlers {
       this.broadcastRoomPlayerCount(roomCode);
       // Real-time: update Available Rooms for all clients (player count changed or room removed)
       this.broadcastRoomsList();
-      // When everyone has left, remove the room and clear its timer
       const socketsInRoom = this.roomSockets.get(roomCode);
-      if (!socketsInRoom || socketsInRoom.size === 0) {
+      if (gameState && gameState.players.length === 0) {
         if (this.phaseTimers.has(roomCode)) {
           clearInterval(this.phaseTimers.get(roomCode));
           this.phaseTimers.delete(roomCode);
         }
         this.gameManager.removeRoom(roomCode);
         this.broadcastRoomsList(); // List changed (room removed)
-        // Notify all clients so anyone still viewing this room (e.g. reconnecting) can return to main page
         this.broadcast('room-deleted', { roomCode, message: 'This room was closed. Returning to main page.' });
+      } else if (gameState && socketsInRoom?.size) {
+        this.broadcastRoomMembership(roomCode, gameState);
       }
     }
     
@@ -1123,7 +1282,14 @@ class SocketHandlers {
     // Check win condition (expects players array)
     const winResult = WinCondition.checkWinCondition(gameState.players);
     if (winResult) {
-      this.broadcastToRoom(roomCode, 'game-ended', { ...winResult, gameEnded: true });
+      gameState.phase = 'ended';
+      gameState.winner = winResult.winner;
+      gameState.timeRemaining = 0;
+      this.broadcastToRoom(roomCode, 'game-ended', {
+        ...winResult,
+        gameEnded: true,
+        players: gameState.players.map(({ name, role, isAlive }) => ({ name, role, isAlive }))
+      });
       return;
     }
     this.broadcastToRoom(roomCode, 'day-phase', {
@@ -1161,7 +1327,14 @@ class SocketHandlers {
     // Check win condition (expects players array)
     const winResult = WinCondition.checkWinCondition(gameState.players);
     if (winResult) {
-      this.broadcastToRoom(roomCode, 'game-ended', { ...winResult, gameEnded: true });
+      gameState.phase = 'ended';
+      gameState.winner = winResult.winner;
+      gameState.timeRemaining = 0;
+      this.broadcastToRoom(roomCode, 'game-ended', {
+        ...winResult,
+        gameEnded: true,
+        players: gameState.players.map(({ name, role, isAlive }) => ({ name, role, isAlive }))
+      });
       return;
     }
 
