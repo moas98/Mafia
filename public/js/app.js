@@ -209,6 +209,8 @@ class App {
             if (gameState.roomCode) socketClient.send('skip-round', { roomCode: gameState.roomCode });
         });
 
+        document.getElementById('lang-btn')?.addEventListener('click', () => i18n.set(i18n.lang === 'ar' ? 'en' : 'ar'));
+
         const help = document.getElementById('help-dialog');
         document.getElementById('help-btn')?.addEventListener('click', () => {
             if (!help) return;
@@ -267,7 +269,7 @@ class App {
             }
             uiManager.updateRoomCode(data.roomCode);
             videoCall.reconnect();
-            uiManager.toast('You are back in the game');
+            uiManager.toast(t('You are back in the game'));
         });
         
         // Room joined (for the joining player) - FIXED: Only navigate if on landing screen
@@ -474,8 +476,8 @@ class App {
                 uiManager.updateActionPanel();
                 uiManager.renderPlayerCards(gameState.players, gameState.playerId);
             }
-            const result = data.isMafia ? 'is mafia' : 'is not mafia';
-            uiManager.toast(`${data.targetName} ${result}`, data.isMafia ? 'error' : 'info', 6000);
+            const name = data.targetName;
+            uiManager.toast(data.isMafia ? t('{name} is mafia', { name }) : t('{name} is not mafia', { name }), data.isMafia ? 'error' : 'info', 6000);
         });
 
         // Vote cast (all players see who voted for whom)
@@ -533,7 +535,7 @@ class App {
         // Error - FIXED: Handle join errors, show "No room with this code"
         socketClient.on('error', (error) => {
             console.error('❌ Socket error:', error);
-            const errorMessage = error.message || 'An error occurred';
+            const errorMessage = i18n.server(error.message) || t('An error occurred');
             
             // If uiManager is not ready, just log and return
             if (typeof uiManager === 'undefined') {
@@ -570,16 +572,16 @@ class App {
             }
 
             if (!data || data.exists === false) {
-                statusEl.textContent = data?.message || 'Room does not exist';
+                statusEl.textContent = i18n.server(data?.message) || t('Room does not exist');
                 statusEl.className = 'room-status error';
                 console.log('❌ Room not found:', data);
             } else {
                 if (data.canJoin) {
-                    statusEl.textContent = `Room found with ${data.playerCount} ${data.playerCount === 1 ? 'player' : 'players'}. You can join.`;
+                    statusEl.textContent = tn('Room found with {n} player. You can join.', 'Room found with {n} players. You can join.', data.playerCount);
                     statusEl.className = 'room-status success';
                     console.log('✅ Room found and can join:', data);
                 } else {
-                    statusEl.textContent = 'This game has already started.';
+                    statusEl.textContent = t('This game has already started.');
                     statusEl.className = 'room-status error';
                     console.log('⚠️ Room found but cannot join:', data);
                 }
@@ -687,7 +689,7 @@ class App {
                 if (data.error === 'Room not found' || (data.error && data.error.toLowerCase().includes('room not found'))) {
                     this.handleRoomDeleted({ message: data.error, roomCode: data.roomCode });
                 } else {
-                    uiManager.toast(data.error, 'error');
+                    uiManager.toast(i18n.server(data.error), 'error');
                 }
                 return;
             }
@@ -739,20 +741,20 @@ class App {
 
         if (!roomCode || roomCode.length !== 6) {
             if (statusEl) {
-                statusEl.textContent = 'Please enter a valid 6-character room code';
+                statusEl.textContent = t('Please enter a valid 6-character room code');
                 statusEl.className = 'room-status error';
             } else {
-                alert('Please enter a valid 6-character room code');
+                alert(t('Please enter a valid 6-character room code'));
             }
             return;
         }
 
         if (!playerName || playerName.length < 2) {
             if (statusEl) {
-                statusEl.textContent = 'Please enter your name (at least 2 characters)';
+                statusEl.textContent = t('Please enter your name (at least 2 characters)');
                 statusEl.className = 'room-status error';
             } else {
-                alert('Please enter your name (at least 2 characters)');
+                alert(t('Please enter your name (at least 2 characters)'));
             }
             return;
         }
@@ -761,7 +763,7 @@ class App {
         if (!socketClient.connected) {
             console.log('⏳ Waiting for socket connection...');
             if (statusEl) {
-                statusEl.textContent = 'Connecting to server...';
+                statusEl.textContent = t('Connecting to server...');
                 statusEl.className = 'room-status info';
             }
             
@@ -780,7 +782,7 @@ class App {
     performJoinRoom(roomCode, playerName, statusEl) {
         // Show joining status
         if (statusEl) {
-            statusEl.textContent = 'Joining room...';
+            statusEl.textContent = t('Joining room...');
             statusEl.className = 'room-status info';
         }
 
@@ -799,7 +801,7 @@ class App {
         if (!socketId) {
             console.error('❌ No socket ID available');
             if (statusEl) {
-                statusEl.textContent = 'Connection error. Please try again.';
+                statusEl.textContent = t('Connection error. Please try again.');
                 statusEl.className = 'room-status error';
             }
             return;
@@ -843,7 +845,7 @@ class App {
             
             // CRITICAL: Show error and ensure we stay on landing screen
             if (statusEl) {
-                statusEl.textContent = error.message || 'No room with this code';
+                statusEl.textContent = i18n.server(error.message) || t('No room with this code');
                 statusEl.className = 'room-status error';
             }
             
@@ -870,7 +872,7 @@ class App {
             socketClient.off('error', joinErrorHandler);
             
             if (statusEl) {
-                statusEl.textContent = 'No room with this code';
+                statusEl.textContent = t('No room with this code');
                 statusEl.className = 'room-status error';
             }
             console.error('❌ Join timeout - no response from server');
@@ -905,10 +907,10 @@ class App {
         
         if (!playerName || playerName.length < 2) {
             if (statusEl) {
-                statusEl.textContent = 'Please enter your name (at least 2 characters)';
+                statusEl.textContent = t('Please enter your name (at least 2 characters)');
                 statusEl.className = 'room-status error';
             } else {
-                alert('Please enter your name (at least 2 characters)');
+                alert(t('Please enter your name (at least 2 characters)'));
             }
             return;
         }
@@ -918,7 +920,7 @@ class App {
         
         // Show status
         if (statusEl) {
-            statusEl.textContent = `Creating room ${roomCode}...`;
+            statusEl.textContent = t('Creating room {code}...', { code: roomCode });
             statusEl.className = 'room-status info';
         }
 
@@ -946,7 +948,7 @@ class App {
         if (!socketClient.connected) {
             console.log('⏳ Waiting for socket connection before creating room...');
             if (statusEl) {
-                statusEl.textContent = 'Connecting to server...';
+                statusEl.textContent = t('Connecting to server...');
                 statusEl.className = 'room-status info';
             }
             
@@ -957,7 +959,7 @@ class App {
                 gameState.playerId = connectedSocketId; // Update player ID
                 
                 if (statusEl) {
-                    statusEl.textContent = `Creating room ${roomCode}...`;
+                    statusEl.textContent = t('Creating room {code}...', { code: roomCode });
                 }
                 
                 // Now create the room
@@ -970,7 +972,7 @@ class App {
             gameState.playerId = connectedSocketId; // Update player ID
             
             if (statusEl) {
-                statusEl.textContent = `Creating room ${roomCode}...`;
+                statusEl.textContent = t('Creating room {code}...', { code: roomCode });
             }
             
             socketClient.createRoom(roomCode, playerName, isPrivate);
@@ -999,7 +1001,7 @@ class App {
         if (!socketClient.connected) {
             console.log('⏳ Waiting for socket connection before joining room...');
             if (statusEl) {
-                statusEl.textContent = 'Connecting to server...';
+                statusEl.textContent = t('Connecting to server...');
                 statusEl.className = 'room-status info';
             }
             
@@ -1010,7 +1012,7 @@ class App {
                 gameState.playerId = connectedSocketId; // Update player ID
                 
                 if (statusEl) {
-                    statusEl.textContent = `Joining room ${roomCode}...`;
+                    statusEl.textContent = t('Joining room {code}...', { code: roomCode });
                 }
                 
                 // Now join the room
@@ -1023,7 +1025,7 @@ class App {
             gameState.playerId = connectedSocketId; // Update player ID
             
             if (statusEl) {
-                statusEl.textContent = `Joining room ${roomCode}...`;
+                statusEl.textContent = t('Joining room {code}...', { code: roomCode });
             }
             
             socketClient.joinRoom(roomCode, playerName);
@@ -1037,7 +1039,7 @@ class App {
         if (!roomCode || !playerName || !token) return;
         const statusEl = document.getElementById('room-status-display');
         if (statusEl) {
-            statusEl.textContent = 'Rejoining room...';
+            statusEl.textContent = t('Rejoining room...');
             statusEl.className = 'room-status info';
         }
         gameState.init(roomCode, playerName, socketClient.getId());
@@ -1082,7 +1084,7 @@ class App {
 
         if (!roomCode || roomCode.length !== 6) {
             if (statusEl) {
-                statusEl.textContent = 'Please enter a valid 6-character room code';
+                statusEl.textContent = t('Please enter a valid 6-character room code');
                 statusEl.className = 'room-status error';
             }
             return;
@@ -1091,7 +1093,7 @@ class App {
         // Ensure socket is connected
         if (!socketClient.connected) {
             if (statusEl) {
-                statusEl.textContent = 'Connecting to server...';
+                statusEl.textContent = t('Connecting to server...');
                 statusEl.className = 'room-status info';
             }
             
@@ -1102,7 +1104,7 @@ class App {
         }
 
         if (statusEl) {
-            statusEl.textContent = 'Checking room...';
+            statusEl.textContent = t('Checking room...');
             statusEl.className = 'room-status info';
         }
 
@@ -1143,7 +1145,7 @@ class App {
         const roomCode = gameState.roomCode;
         if (navigator.clipboard) {
             navigator.clipboard.writeText(roomCode).then(() => {
-                uiManager.toast('Room code copied');
+                uiManager.toast(t('Room code copied'));
             });
         } else {
             // Fallback for older browsers
@@ -1153,7 +1155,7 @@ class App {
             input.select();
             document.execCommand('copy');
             document.body.removeChild(input);
-            uiManager.toast('Room code copied');
+            uiManager.toast(t('Room code copied'));
         }
     }
 
@@ -1307,7 +1309,7 @@ class App {
             : null;
 
         if (!targetId) {
-            uiManager.toast('Choose a player first', 'error');
+            uiManager.toast(t('Choose a player first'), 'error');
             return;
         }
 
@@ -1385,7 +1387,7 @@ class App {
      * @param {{ message?: string, roomCode?: string }} data - From room-deleted or room-state error
      */
     handleRoomDeleted(data) {
-        const message = data?.message || 'This room no longer exists or was closed.';
+        const message = i18n.server(data?.message) || t('This room no longer exists or was closed.');
         this.returnToMainPage();
         uiManager.toast(message, 'error', 5000);
     }

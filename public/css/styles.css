@@ -15,8 +15,8 @@
     --blue: #2c6fbf;
     --glow: rgba(200, 32, 58, 0.2);
 
-    --display: 'Josefin Sans', 'Century Gothic', sans-serif;
-    --body: 'Hanken Grotesk', system-ui, sans-serif;
+    --display: 'Josefin Sans', 'Cairo', 'Century Gothic', sans-serif;
+    --body: 'Hanken Grotesk', 'Cairo', system-ui, sans-serif;
     --radius: 14px;
     --radius-sm: 10px;
     --tap: 48px;
@@ -190,6 +190,23 @@ body[data-screen='game'][data-phase='day'] .backdrop::after {
 
 .music-toggle:active {
     transform: scale(0.97);
+}
+
+/* Shows the language you would switch to */
+.lang-btn {
+    flex: none;
+    min-width: 40px;
+    min-height: 40px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    font-size: 15px;
+    font-weight: 600;
+}
+
+html:not([lang='ar']) .lang-to-en,
+html[lang='ar'] .lang-to-ar {
+    display: none;
 }
 
 @media (max-width: 480px) {
@@ -571,7 +588,8 @@ body[data-screen='game'] .footer {
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 10px 10px 10px 14px;
+    padding-block: 10px;
+    padding-inline: 14px 10px;
     background: var(--surface-2);
     border-radius: var(--radius-sm);
 }
@@ -649,7 +667,7 @@ body[data-screen='game'] .footer {
 }
 
 .count-pill {
-    margin-left: 6px;
+    margin-inline-start: 6px;
     font-family: var(--body);
     font-size: 15px;
     font-weight: 500;
@@ -886,7 +904,7 @@ body[data-screen='game'] .footer {
 
 .switch::after {
     top: 10px;
-    left: 3px;
+    inset-inline-start: 3px;
     width: 24px;
     height: 24px;
     background: #fff;
@@ -992,7 +1010,7 @@ body[data-screen='game'] .footer {
 .help-dialog :is(ol, ul) {
     display: grid;
     gap: 8px;
-    padding-left: 22px;
+    padding-inline-start: 22px;
 }
 
 .help-dialog .help-roles {
@@ -1018,17 +1036,17 @@ body[data-screen='game'] .footer {
 
 .end-players {
     margin-bottom: 20px;
-    text-align: left;
+    text-align: start;
     max-height: min(38vh, 320px);
     overflow-y: auto;
     overscroll-behavior: contain;
-    padding-right: 4px;
+    padding-inline-end: 4px;
 }
 
 .end-players-title {
     margin: 0 0 8px;
     font-size: 18px;
-    text-align: left;
+    text-align: start;
 }
 
 .end-player {
@@ -1047,7 +1065,7 @@ body[data-screen='game'] .footer {
 .end-player .player-list-tag {
     flex: none;
     max-width: 42%;
-    text-align: right;
+    text-align: end;
     overflow-wrap: anywhere;
 }
 
@@ -1120,7 +1138,8 @@ body[data-screen='game'] .footer {
     align-items: center;
     gap: 8px;
     max-width: 100%;
-    padding: 5px 12px 5px 6px;
+    padding-block: 5px;
+    padding-inline: 6px 12px;
     margin-bottom: 14px;
     background: var(--surface-2);
     border: 1px solid var(--line);
@@ -1148,7 +1167,8 @@ body[data-screen='game'] .footer {
 
 .player-badge-compact {
     margin-bottom: 0;
-    padding: 3px 10px 3px 4px;
+    padding-block: 3px;
+    padding-inline: 4px 10px;
     font-size: 13px;
     max-width: 150px;
 }
@@ -1433,7 +1453,7 @@ body[data-screen='game'] .footer {
 }
 
 .call-tile-label .material-icons {
-    margin-left: auto;
+    margin-inline-start: auto;
     font-size: 15px;
     color: var(--crimson-text);
 }
@@ -1444,7 +1464,7 @@ body[data-screen='game'] .footer {
 }
 
 .call-controls .btn .material-icons {
-    margin-right: 8px;
+    margin-inline-end: 8px;
     vertical-align: middle;
 }
 
@@ -1633,7 +1653,7 @@ body[data-screen='game'] .footer {
 .vote-count {
     position: absolute;
     top: 8px;
-    right: 8px;
+    inset-inline-end: 8px;
     min-width: 28px;
     padding: 0 8px;
     border-radius: 14px;
@@ -1801,7 +1821,7 @@ body[data-screen='game'] .footer {
     display: inline-block;
     width: 8px;
     height: 8px;
-    margin-left: 6px;
+    margin-inline-start: 6px;
     border-radius: 50%;
     background: var(--crimson-text);
 }
@@ -1839,7 +1859,8 @@ body[data-screen='game'] .footer {
     max-width: 85%;
     padding: 8px 14px;
     background: var(--surface-2);
-    border-radius: 4px 16px 16px 16px;
+    border-radius: 16px;
+    border-start-start-radius: 4px;
     overflow-wrap: anywhere;
     animation: message-in 0.3s var(--ease);
 }
@@ -1854,7 +1875,8 @@ body[data-screen='game'] .footer {
 .message.mine {
     align-self: flex-end;
     background: #4a1420;
-    border-radius: 16px 4px 16px 16px;
+    border-radius: 16px;
+    border-start-end-radius: 4px;
 }
 
 .message-author {
@@ -1934,7 +1956,7 @@ body[data-screen='game'] .footer {
     place-items: center;
     width: 44px;
     height: 44px;
-    margin-left: -6px;
+    margin-inline-start: -6px;
     border-radius: 50%;
     background: var(--text);
     color: var(--ink);
@@ -2072,12 +2094,13 @@ body[data-screen='game'] .footer {
     gap: 12px;
     width: 100%;
     min-height: 58px;
-    padding: 8px 14px 8px 10px;
+    padding-block: 8px;
+    padding-inline: 10px 14px;
     background: var(--surface-2);
     border: 1px solid transparent;
     border-radius: var(--radius-sm);
     font-weight: 600;
-    text-align: left;
+    text-align: start;
     transition: background-color 0.2s, border-color 0.2s, transform 0.15s var(--ease);
 }
 
@@ -2318,7 +2341,7 @@ body[data-screen='game'] .footer {
     }
 
     .chat-section {
-        border-left: 1px solid var(--line);
+        border-inline-start: 1px solid var(--line);
         padding: 0 var(--safe-r) var(--safe-b) 0;
     }
 
@@ -2368,7 +2391,7 @@ body[data-screen='game'] .footer {
     }
 
     .hero {
-        text-align: left;
+        text-align: start;
     }
 
     .title {
@@ -2376,7 +2399,7 @@ body[data-screen='game'] .footer {
     }
 
     .subtitle {
-        margin-left: 0;
+        margin-inline-start: 0;
         font-size: 20px;
     }
 
@@ -2402,14 +2425,14 @@ body[data-screen='game'] .footer {
 
     .hero-cards img:nth-child(2) {
         --tilt: 0deg;
-        margin-left: -34px;
+        margin-inline-start: -34px;
         animation-delay: 0.08s;
     }
 
     .hero-cards img:nth-child(3) {
         --tilt: 7deg;
         --drop: 8px;
-        margin-left: -34px;
+        margin-inline-start: -34px;
         animation-delay: 0.16s;
     }
 
@@ -2472,4 +2495,61 @@ body[data-screen='game'] .footer {
         animation-iteration-count: 1 !important;
         transition-duration: 0.01ms !important;
     }
+}
+
+/* ---------- Arabic: right to left ---------- */
+[dir='rtl'] .card {
+    background:
+        var(--stripe) left 0 top 12px / 104px 2px no-repeat,
+        var(--stripe) left 0 top 18px / 104px 2px no-repeat,
+        var(--stripe) left 12px top 0 / 2px 104px no-repeat,
+        var(--stripe) left 18px top 0 / 2px 104px no-repeat,
+        var(--surface);
+}
+
+/* Spacing between letters would break joined Arabic writing */
+[dir='rtl'] .title,
+[dir='rtl'] .end-title {
+    margin-right: 0;
+    letter-spacing: 0;
+    line-height: 1.35;
+}
+
+[dir='rtl'] :is(h1, h2, h3, legend) {
+    line-height: 1.4;
+}
+
+/* The Latin display font sits high; Arabic does not need the correction */
+[dir='rtl'] #phase-text {
+    padding-top: 0;
+    line-height: 1.4;
+}
+
+/* Codes and clocks always read left to right */
+[dir='rtl'] :is(.code, .code-input, .room-code-small, .room-item-code, .timer, .rec-time, .voice-time) {
+    direction: ltr;
+}
+
+[dir='rtl'] .room-item-code {
+    text-align: right;
+}
+
+[dir='rtl'] .switch[aria-checked='true']::after {
+    transform: translateX(-26px);
+}
+
+[dir='rtl'] :is(.timer-bar, .voice-fill) {
+    transform-origin: right;
+}
+
+[dir='rtl'] .end-player.is-winner {
+    box-shadow: inset -3px 0 var(--green-text);
+}
+
+[dir='rtl'] .end-player.is-winner.is-mafia-winner {
+    box-shadow: inset -3px 0 var(--crimson-text);
+}
+
+[dir='rtl'] :is(.btn-send, #leave-room-game-btn) .material-icons {
+    transform: scaleX(-1);
 }

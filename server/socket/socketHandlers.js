@@ -4,7 +4,11 @@
 const GameManager = require('../game/GameManager');
 const RoleManager = require('../game/RoleManager');
 const WinCondition = require('../game/WinCondition');
+const CallHandlers = require('./callHandlers');
 const { v4: uuidv4 } = require('uuid');
+// About 30 seconds of speech, base64 encoded, with headroom (same limits as src/index.js)
+const MAX_AUDIO_CHARS = 700000;
+const AUDIO_PATTERN = /^data:audio\/(mp4|webm|ogg|aac|mpeg|wav|3gpp|x-m4a)(;[^;,]+)*;base64,[A-Za-z0-9+/]+={0,2}$/;
 const DISCONNECT_GRACE_MS = 30000;
 
 /**
@@ -86,6 +90,7 @@ class SocketHandlers {
   constructor(wss) {
     this.wss = wss;
     this.gameManager = new GameManager();
+    this.calls = new CallHandlers(this);
     this.phaseTimers = new Map(); // roomCode -> timer
     this.disconnectTimers = new Map(); // player record -> reconnect grace timer
     this.onlinePlayers = new Map(); // socket -> socketId
@@ -141,7 +146,12 @@ class SocketHandlers {
             }
             return;
           }
-          console.log(`📥 [${socketId}] Received:`, event, eventData);
+          if (event.startsWith('call-')) {
+            // Many a second during a call: too much to log
+            this.calls.handle(ws, socketId, event, eventData || {});
+            return;
+          }
+          console.log(`📥 [${socketId}] Received:`, event, eventData?.audio ? '(voice message)' : eventData);
           this.handleMessage(ws, socketId, { event, data: eventData || {} });
         } catch (err) {
           console.error(`❌ [${socketId}] Message handler error:`, err.message);
@@ -242,7 +252,7 @@ class SocketHandlers {
     if (ws.readyState === 1) { // WebSocket.OPEN
       try {
         ws.send(JSON.stringify({ event, data }));
-        console.log(`📤 [${ws.socketId || 'unknown'}] Emitting: ${event}`);
+        if (!event.startsWith('call-')) console.log(`📤 [${ws.socketId || 'unknown'}] Emitting: ${event}`);
       } catch (error) {
         console.error(`❌ Error sending message to ${ws.socketId}:`, error);
       }
@@ -530,6 +540,7 @@ class SocketHandlers {
       this.broadcastToRoom(actualRoomCode, 'player-joined', playerJoinedData);
 
       this.broadcastRoomMembership(actualRoomCode, gameState);
+      this.calls.sendState(gameState);
       
       console.log(`✅ player-joined event broadcasted to room ${actualRoomCode}`);
       
@@ -830,6 +841,17 @@ class SocketHandlers {
     const player = gameState.players.find(p => p.id === socketId);
     if (!player) return;
 
+    const payload = { playerId: socketId, playerName: player.name, message: String(message || '').slice(0, 500) };
+    if (data.audio !== undefined) {
+      if (gameState.settings.voice === false) return;
+      if (typeof data.audio !== 'string' || data.audio.length > MAX_AUDIO_CHARS || !AUDIO_PATTERN.test(data.audio)) {
+        return this.send(ws, 'error', { message: 'That voice message could not be sent' });
+      }
+      payload.message = '';
+      payload.audio = data.audio;
+      payload.duration = Math.min(30, Math.max(1, Number(data.duration) || 1));
+    } else if (!payload.message.trim()) return;
+
     // Private mafia chat during night
     if (chatType === 'mafia' && gameState.phase === 'night' && player.role === 'mafia') {
       const mafiaPlayers = gameState.players.filter(p => p.role === 'mafia' && p.isAlive);
@@ -837,8 +859,7 @@ class SocketHandlers {
         const wsForPlayer = this.findSocketById(mafiaPlayer.id);
         if (wsForPlayer) {
           this.send(wsForPlayer, 'chat-message', {
-            playerName: player.name,
-            message: message,
+            ...payload,
             chatType: 'mafia'
           });
         }
@@ -846,8 +867,7 @@ class SocketHandlers {
     } else {
       // Public chat
       this.broadcastToRoom(roomCode, 'chat-message', {
-        playerName: player.name,
-        message: message,
+        ...payload,
         chatType: 'public'
       });
     }
@@ -873,6 +893,7 @@ class SocketHandlers {
     const player = gameState?.players.find(item => item.id === socketId);
     if (gameState) {
       this.clearDisconnectTimer(player);
+      this.calls.leave(gameState, player);
       gameState.removePlayer(socketId);
       gameState.promoteConnectedHost();
     }
@@ -923,6 +944,7 @@ class SocketHandlers {
       return;
     }
     const kickedWs = this.findSocketById(targetPlayerId);
+    this.calls.leave(gameState, target);
     gameState.removePlayer(targetPlayerId);
     this.gameManager.playerRooms.delete(targetPlayerId);
     if (kickedWs) {
@@ -1036,6 +1058,7 @@ class SocketHandlers {
     }
     gameState.settings = settings;
     this.broadcastToRoom(roomCode, 'settings-updated', { settings });
+    if (settings.video === false) this.calls.end(gameState);
     this.broadcastRoomsList();
   }
 
@@ -1157,6 +1180,7 @@ class SocketHandlers {
     const gameState = roomCode ? this.gameManager.getRoom(roomCode) : null;
     const disconnectedPlayer = gameState?.players.find(player => player.id === socketId);
     
+    this.calls.leave(gameState, disconnectedPlayer);
     // Remove from game room first
     this.gameManager.leaveRoom(socketId);
     if (roomCode && disconnectedPlayer) this.scheduleDisconnectExpiry(roomCode, disconnectedPlayer);
@@ -1268,15 +1292,18 @@ class SocketHandlers {
       .map(playerId => gameState.players.find(p => p.id === playerId))
       .filter(Boolean);
 
+    const roleNames = { mafia: 'Mafia', detective: 'Officer', doctor: 'Doctor', citizen: 'Citizen' };
+    const reveal = gameState.settings?.revealRoles !== false;
     if (killed.length > 0) {
       killed.forEach(player => {
+        const roleText = reveal && player.role ? ` Their role: ${roleNames[player.role] || player.role}.` : '';
         this.broadcastModeratorMessage(
           roomCode,
-          `The sun rises. ${player.name} was found dead.`
+          `${player.name} was killed last night.${roleText}`
         );
       });
     } else {
-      this.broadcastModeratorMessage(roomCode, 'The sun rises. No one was killed last night.');
+      this.broadcastModeratorMessage(roomCode, 'No one died last night.');
     }
 
     // Check win condition (expects players array)
@@ -1296,6 +1323,7 @@ class SocketHandlers {
       players: gameState.players.map(p => ({
         id: p.id,
         name: p.name,
+        role: !p.isAlive && reveal ? p.role : null,
         isAlive: p.isAlive !== undefined ? p.isAlive : true,
         votes: p.votes || 0,
         disconnected: p.disconnected === true
@@ -1346,6 +1374,7 @@ class SocketHandlers {
       players: gameState.players.map(p => ({
         id: p.id,
         name: p.name,
+        role: !p.isAlive && gameState.settings?.revealRoles !== false ? p.role : null,
         isAlive: p.isAlive !== undefined ? p.isAlive : true,
         disconnected: p.disconnected === true
       })),

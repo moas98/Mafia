@@ -25,6 +25,13 @@ class MediaRelay {
         if (this.ctx && this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
     }
 
+    /** Phones suspend sound when the microphone opens or a call comes in: keep asking for it back */
+    wake() {
+        if (!this.ctx || this.ctx.state === 'running' || Date.now() - (this.wokeAt || 0) < 1000) return;
+        this.wokeAt = Date.now();
+        this.ctx.resume().catch(() => {});
+    }
+
     close() {
         this.setSending(false);
         this.ctx?.close().catch(() => {});

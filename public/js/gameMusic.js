@@ -47,10 +47,11 @@ class GameMusic {
         const icon = this.button.querySelector('.material-icons');
         const label = document.getElementById('lobby-music-label');
         this.button.setAttribute('aria-pressed', String(this.enabled));
-        this.button.setAttribute('aria-label', `Turn music ${this.enabled ? 'off' : 'on'}`);
-        this.button.title = `Turn music ${this.enabled ? 'off' : 'on'}`;
+        const action = this.enabled ? t('Turn music off') : t('Turn music on');
+        this.button.setAttribute('aria-label', action);
+        this.button.title = action;
         if (icon) icon.textContent = this.enabled ? 'music_note' : 'music_off';
-        if (label) label.textContent = this.enabled ? 'Music on' : 'Music off';
+        if (label) label.textContent = this.enabled ? t('Music on') : t('Music off');
     }
 
     placeControl(inGame) {

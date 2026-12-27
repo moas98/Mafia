@@ -21,7 +21,7 @@ export const DEFAULT_SETTINGS = {
     voteRule: 'most', // or 'majority'
     mustEliminate: false,
     doctorSelf: true,
-    revealRoles: false,
+    revealRoles: true,
     hiddenVotes: false,
     nightChat: false,
     deadChat: false,

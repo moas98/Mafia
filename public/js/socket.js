@@ -76,14 +76,14 @@ class SocketClient {
                     }, this.reconnectDelay * this.reconnectAttempts);
                 } else {
                     console.error('❌ Max reconnection attempts reached');
-                    uiManager.toast('Connection lost. Refresh the page to continue.', 'error', 10000);
+                    uiManager.toast(t('Connection lost. Refresh the page to continue.'), 'error', 10000);
                 }
             };
 
             return this.ws;
         } catch (error) {
             console.error('❌ Failed to initialize WebSocket:', error);
-            uiManager.toast('Could not reach the server. Refresh to try again.', 'error', 10000);
+            uiManager.toast(t('Could not reach the server. Refresh to try again.'), 'error', 10000);
             return null;
         }
     }

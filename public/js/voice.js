@@ -30,7 +30,7 @@ class VoiceMessages {
     async start(bar, chatType) {
         if (this.session) return;
         if (!this.supported) {
-            uiManager.toast('This browser cannot record voice messages', 'error');
+            uiManager.toast(t('This browser cannot record voice messages'), 'error');
             return;
         }
         const session = { bar, chatType, chunks: [], cancelled: false };
@@ -45,8 +45,8 @@ class VoiceMessages {
         } catch (error) {
             this.session = null;
             uiManager.toast(error.name === 'NotAllowedError'
-                ? 'Allow microphone access in your browser to send voice messages'
-                : 'No microphone found', 'error', 5000);
+                ? t('Allow microphone access in your browser to send voice messages')
+                : t('No microphone found'), 'error', 5000);
             return;
         }
         // Chat may have closed while the permission prompt was open
@@ -68,7 +68,7 @@ class VoiceMessages {
         } catch (error) {
             session.stream.getTracks().forEach(track => track.stop());
             this.session = null;
-            uiManager.toast('Could not start recording', 'error');
+            uiManager.toast(t('Could not start recording'), 'error');
             return;
         }
 
@@ -102,14 +102,14 @@ class VoiceMessages {
         if (this.session === session) this.stop(false); // microphone was unplugged
         if (session.cancelled) return;
         if (session.seconds < 0.7) {
-            uiManager.toast('Too short. Tap the mic, speak, then tap send.');
+            uiManager.toast(t('Too short. Tap the mic, speak, then tap send.'));
             return;
         }
         const type = (session.recorder.mimeType || 'audio/webm').split(';')[0];
         const reader = new FileReader();
         reader.onload = () => {
             if (!socketClient.connected || !gameState.roomCode) {
-                uiManager.toast('Not connected. Voice message was not sent.', 'error');
+                uiManager.toast(t('Not connected. Voice message was not sent.'), 'error');
                 return;
             }
             socketClient.send('chat-message', {
@@ -159,13 +159,15 @@ class VoiceMessages {
             fill.style.transform = `scaleX(${duration ? Math.min(1, audio.currentTime / duration) : 0})`;
             time.textContent = this.format(active ? audio.currentTime : Math.max(1, duration));
             icon.textContent = audio.paused ? 'play_arrow' : 'pause';
-            button.setAttribute('aria-label', `${audio.paused ? 'Play' : 'Pause'} voice message from ${authorName}`);
+            button.setAttribute('aria-label', audio.paused
+                ? t('Play voice message from {name}', { name: authorName })
+                : t('Pause voice message from {name}', { name: authorName }));
         };
         button.addEventListener('click', () => {
             if (!audio.paused) return audio.pause();
             this.pause();
             this.playing = audio;
-            audio.play().catch(() => uiManager.toast('This browser cannot play that voice message', 'error'));
+            audio.play().catch(() => uiManager.toast(t('This browser cannot play that voice message'), 'error'));
         });
         ['play', 'pause', 'timeupdate'].forEach(event => audio.addEventListener(event, update));
         audio.addEventListener('ended', () => { audio.currentTime = 0; update(); });

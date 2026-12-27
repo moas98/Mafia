@@ -3,6 +3,8 @@
  * paid video service is involved. The game socket introduces players to each other, and
  * carries the call itself only for pairs whose networks block a direct link (relay.js).
  */
+const STALL_MS = 4000; // a "connected" link that delivers nothing for this long is not trusted
+
 class VideoCall {
     constructor() {
         this.joined = false;
@@ -38,7 +40,7 @@ class VideoCall {
         on('call-cam', () => this.toggle('cam'));
         on('call-size', () => {
             const large = document.getElementById('call-dock').classList.toggle('is-large');
-            this.setButton('call-size', large, large ? 'close_fullscreen' : 'open_in_full', large ? 'Smaller video' : 'Larger video');
+            this.setButton('call-size', large, large ? 'close_fullscreen' : 'open_in_full', large ? t('Smaller video') : t('Larger video'));
         });
         window.addEventListener('pagehide', () => this.stopMedia());
     }
@@ -64,7 +66,10 @@ class VideoCall {
         if (this.joined || this.joining || !gameState.roomCode) return;
         const PeerConnection = window.RTCPeerConnection || window.webkitRTCPeerConnection || window.mozRTCPeerConnection;
         if (!PeerConnection || !navigator.mediaDevices?.getUserMedia) {
-            uiManager.toast('This browser does not support video calls', 'error', 5000);
+            // Browsers hide the camera completely on plain http addresses
+            uiManager.toast(window.isSecureContext
+                ? t('This browser does not support video calls')
+                : t('Video calls need a secure (https) address'), 'error', 5000);
             return;
         }
         this.joining = true;
@@ -89,13 +94,17 @@ class VideoCall {
         }
         this.setTrack('mic', stream?.getAudioTracks()[0]);
         this.setTrack('cam', stream?.getVideoTracks()[0]);
-        if (!stream) uiManager.toast('No camera or microphone access. You can still watch and listen.', 'info', 6000);
-        else if (!this.camOn) uiManager.toast('No camera available. You joined with sound only.', 'info', 5000);
-        else if (!this.micOn) uiManager.toast('No microphone available. You joined with video only.', 'info', 5000);
+        if (!stream) uiManager.toast(t('No camera or microphone access. You can still watch and listen.'), 'info', 6000);
+        else if (!this.camOn) uiManager.toast(t('No camera available. You joined with sound only.'), 'info', 5000);
+        else if (!this.micOn) uiManager.toast(t('No microphone available. You joined with video only.'), 'info', 5000);
 
         this.joined = true;
         socketClient.send('call-join', { roomCode, mic: this.micOn, cam: this.camOn });
-        this.levelTimer = setInterval(() => this.updateSpeaking(), 250);
+        this.levelTimer = setInterval(() => {
+            this.relay.wake();
+            this.updateSpeaking();
+        }, 250);
+        this.flowTimer = setInterval(() => this.checkFlow(), 1000);
         this.refresh();
     }
 
@@ -110,6 +119,7 @@ class VideoCall {
         this.joined = false;
         this.callId = null;
         clearInterval(this.levelTimer);
+        clearInterval(this.flowTimer);
         this.relay.close();
         this.closePeers();
         this.stopMedia();
@@ -158,10 +168,10 @@ class VideoCall {
                 if (!this.joined) return stream.getTracks().forEach(t => t.stop());
                 this.setTrack(kind, stream.getTracks()[0]);
             } catch (error) {
-                const device = kind === 'cam' ? 'camera' : 'microphone';
-                uiManager.toast(error.name === 'NotAllowedError'
-                    ? `Allow ${device} access in your browser settings first`
-                    : `Could not start the ${device}`, 'error', 5000);
+                const denied = error.name === 'NotAllowedError';
+                uiManager.toast(kind === 'cam'
+                    ? (denied ? t('Allow camera access in your browser settings first') : t('Could not start the camera'))
+                    : (denied ? t('Allow microphone access in your browser settings first') : t('Could not start the microphone')), 'error', 5000);
                 return;
             } finally {
                 this[`${kind}Busy`] = false;
@@ -206,7 +216,7 @@ class VideoCall {
             if (me && !this.callId) this.callId = me.callId;
             if (!me && this.callId) {
                 this.end();
-                uiManager.toast('The video call ended');
+                uiManager.toast(t('The video call ended'));
             } else if (me && me.callId === this.callId) {
                 for (const [id, peer] of this.peers) {
                     if (!this.members.some(m => m.id === id && m.callId === peer.callId)) this.closePeer(id);
@@ -222,7 +232,7 @@ class VideoCall {
     openPeer(member) {
         const PeerConnection = window.RTCPeerConnection || window.webkitRTCPeerConnection || window.mozRTCPeerConnection;
         const pc = new PeerConnection({ iceServers: this.iceServers });
-        const peer = { pc, id: member.id, callId: member.callId, queue: Promise.resolve(), stream: new MediaStream(), senders: {}, pendingIce: [], retries: 0 };
+        const peer = { pc, id: member.id, callId: member.callId, queue: Promise.resolve(), stream: new MediaStream(), senders: {}, pendingIce: [], retries: 0, flow: {} };
         this.peers.set(member.id, peer);
 
         pc.onicecandidate = ({ candidate }) => { if (candidate) this.signal(peer, { candidate }); };
@@ -240,7 +250,7 @@ class VideoCall {
             clearTimeout(peer.relayTimer);
             if (peer.connected) {
                 peer.retries = 0;
-                this.setRelay(peer, false);
+                this.setRelay(peer, !!peer.stalled);
             } else {
                 // Give the direct link a moment, then go through the server while it keeps trying
                 peer.relayTimer = setTimeout(() => this.setRelay(peer, true), state === 'failed' ? 0 : 4000);
@@ -265,6 +275,54 @@ class VideoCall {
             peer.senders.mic = pc.addTransceiver(mic || 'audio', { direction: 'sendrecv' }).sender;
             peer.senders.cam = pc.addTransceiver(cam || 'video', { direction: 'sendrecv' }).sender;
             this.offer(peer);
+        }
+    }
+
+    /**
+     * A link can report "connected" while the other side's camera or microphone never arrives.
+     * Trust what is actually received: use the server while it is missing, go back once it flows.
+     */
+    async checkFlow() {
+        const now = Date.now();
+        for (const peer of [...this.peers.values()]) {
+            const member = this.members.find(m => m.id === peer.id);
+            if (!member || !peer.connected || document.hidden || this.blockedReason(peer.id)) {
+                peer.flow = {};
+                continue;
+            }
+            const counts = { audio: 0, video: 0 };
+            try {
+                (await peer.pc.getStats()).forEach(report => {
+                    if (report.type !== 'inbound-rtp') return;
+                    const kind = report.kind || report.mediaType;
+                    counts[kind] += (kind === 'video' ? report.framesDecoded : report.bytesReceived) || 0;
+                });
+            } catch (error) { continue; }
+            if (this.peers.get(peer.id) !== peer || !peer.connected) continue;
+
+            let missing = false;
+            let flowing = true;
+            for (const [kind, expected] of [['audio', member.mic], ['video', member.cam]]) {
+                const last = peer.flow[kind];
+                if (!expected) {
+                    peer.flow[kind] = null;
+                } else if (!last || counts[kind] !== last.count) {
+                    // The first look only starts the clock; it proves nothing yet
+                    if (!last) flowing = false;
+                    peer.flow[kind] = { count: counts[kind], at: now };
+                } else {
+                    flowing = false;
+                    if (now - last.at >= STALL_MS) missing = true;
+                }
+            }
+            if (missing && !peer.stalled) {
+                console.warn(`Direct link to ${member.name} is connected but silent, using the server`);
+                peer.stalled = true;
+                this.setRelay(peer, true);
+            } else if (flowing && peer.stalled) {
+                peer.stalled = false;
+                this.setRelay(peer, false);
+            }
         }
     }
 
@@ -339,7 +397,8 @@ class VideoCall {
                 transceiver.direction = 'sendrecv';
                 peer.senders[transceiver.receiver.track.kind === 'audio' ? 'mic' : 'cam'] = transceiver.sender;
             }
-            this.applyTracks();
+            // Attach camera and mic before answering, or some phones answer with nothing to send
+            await Promise.all(this.applyTracks());
             await pc.setLocalDescription(await pc.createAnswer());
             this.signal(peer, { description: pc.localDescription });
         });
@@ -367,10 +426,15 @@ class VideoCall {
         // Everyone uploads one copy per viewer, so shrink the picture as the call grows
         const viewers = this.peers.size;
         const [maxBitrate, scale] = viewers <= 3 ? [450000, 1] : viewers <= 5 ? [220000, 1.5] : [110000, 2];
+        const pending = [];
+        const swap = (sender, track) => {
+            if (!sender || sender.track === track) return;
+            pending.push(sender.replaceTrack(track).catch(error => console.warn('Could not switch track:', error.message)));
+        };
         for (const peer of this.peers.values()) {
             const { senders } = peer;
-            if (senders.mic && senders.mic.track !== mic) senders.mic.replaceTrack(mic).catch(() => {});
-            if (senders.cam && senders.cam.track !== cam) senders.cam.replaceTrack(cam).catch(() => {});
+            swap(senders.mic, mic);
+            swap(senders.cam, cam);
             if (senders.cam && peer.maxBitrate !== maxBitrate && peer.connected) {
                 const params = senders.cam.getParameters();
                 if (params.encodings?.length) {
@@ -380,9 +444,16 @@ class VideoCall {
                 }
             }
         }
+        return pending;
     }
 
     // ---------- Display ----------
+
+    translate() {
+        const large = document.getElementById('call-dock').classList.contains('is-large');
+        this.setButton('call-size', large, large ? 'close_fullscreen' : 'open_in_full', large ? t('Smaller video') : t('Larger video'));
+        this.refresh();
+    }
 
     setButton(id, pressed, icon, label) {
         const button = document.getElementById(id);
@@ -444,17 +515,17 @@ class VideoCall {
         const others = this.members.filter(m => m.id !== gameState.playerId).length;
         const blocked = joined ? this.blockedReason(gameState.playerId) : '';
         document.getElementById('call-status').textContent =
-            blocked === 'night' ? 'Your camera and mic are paused until morning'
-                : blocked === 'eliminated' ? 'You are eliminated: you can watch and listen'
-                    : joined && !others ? 'Waiting for others to join the call' : '';
+            blocked === 'night' ? t('Your camera and mic are paused until morning')
+                : blocked === 'eliminated' ? t('You are eliminated: you can watch and listen')
+                    : joined && !others ? t('Waiting for others to join the call') : '';
         const joinBtn = document.getElementById('call-join');
         joinBtn.classList.toggle('hidden', joined);
         joinBtn.disabled = this.joining;
-        document.getElementById('call-join-text').textContent = this.joining ? 'Starting camera'
-            : others ? `Join video call (${others} in call)` : 'Join video call';
+        document.getElementById('call-join-text').textContent = this.joining ? t('Starting camera')
+            : others ? t('Join video call ({n} in call)', { n: others }) : t('Join video call');
         ['call-mic', 'call-cam', 'call-size', 'call-leave'].forEach(id => document.getElementById(id).classList.toggle('hidden', !joined));
-        this.setButton('call-mic', this.micOn, this.micOn ? 'mic' : 'mic_off', this.micOn ? 'Mute microphone' : 'Unmute microphone');
-        this.setButton('call-cam', this.camOn, this.camOn ? 'videocam' : 'videocam_off', this.camOn ? 'Turn camera off' : 'Turn camera on');
+        this.setButton('call-mic', this.micOn, this.micOn ? 'mic' : 'mic_off', this.micOn ? t('Mute microphone') : t('Unmute microphone'));
+        this.setButton('call-cam', this.camOn, this.camOn ? 'videocam' : 'videocam_off', this.camOn ? t('Turn camera off') : t('Turn camera on'));
 
         this.applyTracks();
         this.renderTiles(moved);
@@ -494,14 +565,15 @@ class VideoCall {
                 }
             } else {
                 // Also enforced here, in case the other side is slow to pause
-                tile.video.muted = !!blocked;
+                // Relayed sound plays separately; both at once would echo
+                tile.video.muted = !!blocked || relayed;
                 if (peer && tile.video.srcObject !== peer.stream) tile.video.srcObject = peer.stream;
             }
             if ((moved || tile.video.paused) && tile.video.srcObject) tile.video.play().catch(() => {});
 
             tile.el.classList.toggle('has-video', cam && !blocked && showing);
             tile.el.classList.toggle('is-relayed', relayed);
-            tile.text.textContent = isMe ? 'You' : peer?.connected || relayed ? member.name : 'Connecting';
+            tile.text.textContent = isMe ? t('You') : peer?.connected || relayed ? member.name : t('Connecting');
             tile.icon.textContent = blocked === 'night' ? 'bedtime' : blocked ? 'visibility' : mic ? '' : 'mic_off';
             tile.el.title = member.name;
         }
@@ -522,7 +594,7 @@ class VideoCall {
             const level = peer?.relayed
                 ? (Date.now() - (peer.levelAt || 0) < 400 ? peer.level : 0)
                 : receiver?.getSynchronizationSources?.()[0]?.audioLevel || 0;
-            tile.el.classList.toggle('speaking', level > 0.02 && !tile.video.muted);
+            tile.el.classList.toggle('speaking', level > 0.02 && !this.blockedReason(id));
         }
     }
 }

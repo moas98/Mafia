@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" dir="ltr">
 
 <head>
     <meta charset="UTF-8">
@@ -12,10 +12,13 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link
-        href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&family=Josefin+Sans:wght@400;600;700&display=swap"
+        href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700&family=Hanken+Grotesk:wght@400;500;600;700&family=Josefin+Sans:wght@400;600;700&display=swap"
         rel="stylesheet">
     <link href="https://fonts.googleapis.com/icon?family=Material+Icons&display=block" rel="stylesheet">
-    <link rel="stylesheet" href="/css/styles.css?v=17">
+    <link rel="stylesheet" href="/css/styles.css?v=18">
+    <!-- Before the page draws, so it never flashes in the wrong direction -->
+    <script src="/locales/ar.js?v=1"></script>
+    <script src="/js/i18n.js?v=1"></script>
 </head>
 
 <body data-screen="landing" data-phase="lobby">
@@ -29,6 +32,10 @@
             <span class="stat stat-room"><span id="room-online-count">0</span> in your room</span>
         </div>
         <div id="online-header-actions" class="online-header-actions">
+            <button id="lang-btn" type="button" class="lang-btn">
+                <span class="lang-to-ar" lang="ar" aria-label="العربية">ع</span>
+                <span class="lang-to-en" lang="en" aria-label="English">EN</span>
+            </button>
             <button id="lobby-music-toggle" type="button" class="music-toggle" aria-pressed="true"
                 aria-label="Turn music off" title="Turn music off">
                 <span class="material-icons" aria-hidden="true">music_note</span>
@@ -457,15 +464,16 @@
 
     <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
 
-    <script src="/js/socket.js?v=14"></script>
+    <script>i18n.applyStatic();</script>
+    <script src="/js/socket.js?v=15"></script>
     <script src="/js/game.js?v=14"></script>
-    <script src="/js/gameMusic.js?v=18"></script>
-    <script src="/js/ui.js?v=19"></script>
-    <script src="/js/voice.js?v=14"></script>
-    <script src="/js/relay.js?v=14"></script>
-    <script src="/js/video.js?v=14"></script>
-    <script src="/js/app.js?v=17"></script>
-    <script type="module" src="/js/settings.js?v=15"></script>
+    <script src="/js/gameMusic.js?v=19"></script>
+    <script src="/js/ui.js?v=20"></script>
+    <script src="/js/voice.js?v=15"></script>
+    <script src="/js/relay.js?v=15"></script>
+    <script src="/js/video.js?v=15"></script>
+    <script src="/js/app.js?v=18"></script>
+    <script type="module" src="/js/settings.js?v=16"></script>
 </body>
 
 </html>

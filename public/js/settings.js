@@ -5,8 +5,12 @@ import { DEFAULT_SETTINGS, LIMITS, sanitizeSettings, roleCounts, checkSettings }
 
 const STORAGE_KEY = 'mafia_settings';
 
-const formatTime = (s) => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m${s % 60 ? ` ${s % 60}s` : ''}`);
-const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const formatTime = (total) => {
+    const m = Math.floor(total / 60);
+    const s = total % 60;
+    if (!m) return t('{s}s', { s });
+    return s ? t('{m}m {s}s', { m, s }) : t('{m}m', { m });
+};
 
 const FIELDS = [
     { group: 'Room' },
@@ -50,17 +54,22 @@ class RoomSettings {
         this.playerCount = 0;
         this.controls = {};
         this.build();
+        document.getElementById('settings-reset').addEventListener('click', () => this.save({ ...DEFAULT_SETTINGS, isPrivate: this.current.isPrivate }));
+        // Room for everything on large screens; collapsed on phones so players stay in view
+        document.getElementById('settings-panel').open = window.matchMedia('(min-width: 960px)').matches;
     }
 
+    /** Also runs again when the language changes */
     build() {
         const root = document.getElementById('settings-fields');
+        root.innerHTML = '';
         let group = null;
         for (const field of FIELDS) {
             if (field.group) {
                 group = document.createElement('fieldset');
                 group.className = 'settings-group';
                 const legend = document.createElement('legend');
-                legend.textContent = field.group;
+                legend.textContent = t(field.group);
                 group.appendChild(legend);
                 root.appendChild(group);
                 continue;
@@ -69,16 +78,13 @@ class RoomSettings {
             row.className = `setting setting-${field.type}`;
             row.innerHTML = `
                 <div class="setting-text">
-                    <span class="setting-label" id="label-${field.key}">${field.label}</span>
-                    <span class="setting-info" id="info-${field.key}">${field.info}</span>
+                    <span class="setting-label" id="label-${field.key}">${t(field.label)}</span>
+                    <span class="setting-info" id="info-${field.key}">${t(field.info)}</span>
                 </div>`;
             row.appendChild(this.createControl(field));
             group.appendChild(row);
         }
 
-        document.getElementById('settings-reset').addEventListener('click', () => this.save({ ...DEFAULT_SETTINGS, isPrivate: this.current.isPrivate }));
-        // Room for everything on large screens; collapsed on phones so players stay in view
-        document.getElementById('settings-panel').open = window.matchMedia('(min-width: 960px)').matches;
         this.render();
     }
 
@@ -97,8 +103,8 @@ class RoomSettings {
             const minus = make('button', 'stepper-btn', '\u2212');
             const value = make('output', 'stepper-value');
             const plus = make('button', 'stepper-btn', '+');
-            minus.setAttribute('aria-label', `Less: ${label}`);
-            plus.setAttribute('aria-label', `More: ${label}`);
+            minus.setAttribute('aria-label', t('Less: {label}', { label: t(label) }));
+            plus.setAttribute('aria-label', t('More: {label}', { label: t(label) }));
             minus.addEventListener('click', () => this.step(field, -1));
             plus.addEventListener('click', () => this.step(field, 1));
             box.append(minus, value, plus);
@@ -120,7 +126,7 @@ class RoomSettings {
         box.setAttribute('role', 'group');
         box.setAttribute('aria-labelledby', `label-${key}`);
         const buttons = field.options.map(([value, text]) => {
-            const button = make('button', 'segment', text);
+            const button = make('button', 'segment', t(text));
             button.addEventListener('click', () => this.save({ ...this.current, [key]: value }));
             box.appendChild(button);
             return { value, button };
@@ -183,7 +189,7 @@ class RoomSettings {
     render() {
         const { current, isHost } = this;
         const playerLimit = document.getElementById('player-limit');
-        if (playerLimit) playerLimit.textContent = current.maxPlayers || 'No limit';
+        if (playerLimit) playerLimit.textContent = current.maxPlayers || t('No limit');
         for (const field of FIELDS) {
             const control = this.controls[field.key];
             if (!control) continue;
@@ -193,8 +199,8 @@ class RoomSettings {
                 const timeLocked = field.key.endsWith('Seconds') && current.noTimer;
                 const unlimited = field.key === 'maxPlayers' && value === 0;
                 control.value.textContent = field.key.endsWith('Seconds')
-                    ? (timeLocked ? 'Off' : formatTime(value))
-                    : (unlimited ? 'No limit' : value);
+                    ? (timeLocked ? t('Off') : formatTime(value))
+                    : (unlimited ? t('No limit') : value);
                 control.minus.disabled = !isHost || timeLocked || (field.key === 'maxPlayers' ? unlimited : value <= min);
                 control.plus.disabled = !isHost || timeLocked || value >= max;
             } else if (field.type === 'toggle') {
@@ -213,17 +219,17 @@ class RoomSettings {
         document.getElementById('settings-panel').classList.toggle('read-only', !isHost);
         document.getElementById('settings-reset').classList.toggle('hidden', !isHost);
         document.getElementById('settings-who').textContent = isHost
-            ? (current.autoRoles ? 'Roles adjust to the number of players. Change one to set them yourself.' : 'You are setting the roles yourself.')
-            : 'Only the host can change these.';
-        document.getElementById('settings-summary').textContent = [
-            ...(current.isPrivate ? ['private'] : []),
-            current.maxPlayers ? `up to ${current.maxPlayers} players` : 'unlimited players',
-            `${counts.mafia} mafia`,
-            plural(counts.detective, 'officer'),
-            plural(counts.doctor, 'doctor'),
-            ...(current.noTimer ? ['no timer'] : [`night ${formatTime(current.nightSeconds)}`, `day ${formatTime(current.daySeconds)}`]),
-            ...(current.skipRound !== 'off' ? [current.skipRound === 'vote' ? 'skip by vote' : 'host can skip'] : [])
-        ].join(', ');
+            ? (current.autoRoles ? t('Roles adjust to the number of players. Change one to set them yourself.') : t('You are setting the roles yourself.'))
+            : t('Only the host can change these.');
+        document.getElementById('settings-summary').textContent = i18n.list([
+            ...(current.isPrivate ? [t('private')] : []),
+            current.maxPlayers ? tn('up to {n} players', 'up to {n} players', current.maxPlayers) : t('unlimited players'),
+            t('{n} mafia', { n: counts.mafia }),
+            tn('{n} officer', '{n} officers', counts.detective),
+            tn('{n} doctor', '{n} doctors', counts.doctor),
+            ...(current.noTimer ? [t('no timer')] : [t('night {time}', { time: formatTime(current.nightSeconds) }), t('day {time}', { time: formatTime(current.daySeconds) })]),
+            ...(current.skipRound !== 'off' ? [current.skipRound === 'vote' ? t('skip by vote') : t('host can skip')] : [])
+        ]);
 
         // Problems sit next to Start, outside the collapsible panel, so they are never hidden
         const alerts = document.getElementById('settings-alerts');
@@ -238,12 +244,18 @@ class RoomSettings {
             line.append(mark, text);
             alerts.appendChild(line);
         };
-        check.errors.forEach(t => add('error', 'block', t));
-        check.warnings.forEach(t => add('warning', 'warning', t));
-        check.notes.forEach(t => add('info', 'info', t));
+        check.errors.forEach(text => add('error', 'block', i18n.server(text)));
+        check.warnings.forEach(text => add('warning', 'warning', i18n.server(text)));
+        check.notes.forEach(text => add('info', 'info', i18n.server(text)));
 
         document.getElementById('start-game-btn').disabled = check.errors.length > 0;
     }
 }
 
 window.roomSettings = new RoomSettings();
+
+window.addEventListener('languagechanged', () => {
+    window.roomSettings.build();
+    uiManager.translate();
+    videoCall.translate();
+});
