@@ -38,6 +38,7 @@ const FIELDS = [
         info: 'Over half: someone is only voted out by more than half of the living players. Ties never eliminate.'
     },
     { key: 'mustEliminate', type: 'toggle', label: 'Must eliminate each round', info: 'One player must be killed by mafia and one voted out every round. Skip vote is off and ties break randomly.' },
+    { key: 'sequentialNight', type: 'toggle', label: 'Roles act one by one at night', info: 'Mafia acts first, then Doctor, then Officer, instead of all at once.' },
     { key: 'doctorSelf', type: 'toggle', label: 'Doctor can protect themselves', info: 'Off makes the doctor easier to kill.' },
     { key: 'revealRoles', type: 'toggle', label: 'Reveal roles on elimination', info: 'Off keeps everyone guessing until the end.' },
     { key: 'hiddenVotes', type: 'toggle', label: 'Secret voting', info: 'Shows vote totals but not who voted for whom.' },

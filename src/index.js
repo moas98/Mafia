@@ -304,13 +304,15 @@ export class MafiaRoom extends DurableObject {
         phase: currentRoom.phase,
         round: currentRoom.round,
         nightNumber: currentRoom.nightNumber,
+        nightRole: currentRoom.nightRole || null,
         timeRemaining: currentRoom.timeRemaining
       });
 
       if (currentRoom.timeRemaining <= 0) {
         this.clearRoomTimer(currentRoom);
         if (currentRoom.phase === "night") {
-          this.finishNight(roomCode);
+          if (currentRoom.settings.sequentialNight && currentRoom.nightRole) this.advanceNightRole(currentRoom);
+          else this.finishNight(roomCode);
         } else if (currentRoom.phase === "day") {
           this.finishDay(roomCode);
         }
@@ -826,6 +828,44 @@ export class MafiaRoom extends DurableObject {
     }
   }
 
+  nightRolesFor(room) {
+    return ["mafia", "doctor", "detective"].filter((r) => this.activePlayers(room).some((p) => p.role === r));
+  }
+
+  currentNightRoleDone(room) {
+    if (!room.nightRole) return false;
+    const actors = this.activePlayers(room).filter((p) => p.role === room.nightRole);
+    if (!actors.length || !actors.every((p) => Boolean(room.nightActions[p.id]))) return false;
+    return room.nightRole !== "mafia" || !this.mafiaSplit(room);
+  }
+
+  advanceNightRole(room) {
+    if (this.rooms.get(room.code) !== room || room.phase !== "night") return;
+    const order = this.nightRolesFor(room);
+    const idx = order.indexOf(room.nightRole);
+    const next = idx >= 0 ? order[idx + 1] : null;
+    if (!next) {
+      room.nightRole = null;
+      this.finishNight(room.code);
+      return;
+    }
+    room.nightRole = next;
+    room.timeRemaining = room.settings.noTimer ? 0 : room.settings.nightSeconds;
+    const phase = {
+      phase: room.phase,
+      round: room.round,
+      nightNumber: room.nightNumber,
+      nightRole: room.nightRole,
+      timeRemaining: room.timeRemaining,
+      noTimer: !!room.settings.noTimer,
+      skipRound: this.getSkipState(room)
+    };
+    this.broadcast(room.code, "moderator-message", { message: `${ROLE_NAMES[next]}'s turn.` });
+    this.broadcast(room.code, "phase-update", phase);
+    if (room.settings.noTimer) this.clearRoomTimer(room);
+    else this.startPhaseTimer(room.code);
+  }
+
   startNight(room, message) {
     room.phase = "night";
     room.round += 1;
@@ -833,11 +873,14 @@ export class MafiaRoom extends DurableObject {
     room.nightActions = {};
     room.votes = {};
     room.skipVotes = new Set();
-    this.startPhase(room, room.settings.noTimer ? 0 : room.settings.nightSeconds, message);
+    room.nightRole = room.settings.sequentialNight ? (this.nightRolesFor(room)[0] || null) : null;
+    const msg = room.nightRole ? `${message} ${ROLE_NAMES[room.nightRole]}'s turn.` : message;
+    this.startPhase(room, room.settings.noTimer ? 0 : room.settings.nightSeconds, msg);
   }
 
   startDay(room, message) {
     room.phase = "day";
+    room.nightRole = null;
     room.votes = {};
     room.skipVotes = new Set();
     this.startPhase(room, room.settings.noTimer ? 0 : room.settings.daySeconds, message);
@@ -849,6 +892,7 @@ export class MafiaRoom extends DurableObject {
       phase: room.phase,
       round: room.round,
       nightNumber: room.nightNumber,
+      nightRole: room.nightRole || null,
       timeRemaining: seconds,
       noTimer: !!room.settings.noTimer,
       skipRound: this.getSkipState(room)
@@ -936,6 +980,7 @@ export class MafiaRoom extends DurableObject {
     const player = room?.players.find((item) => item.id === socketId);
     if (!room || room.phase !== "night" || !player || !player.isAlive) return;
     if (player.role === "citizen" || player.role !== data.action) return;
+    if (room.settings.sequentialNight && room.nightRole && player.role !== room.nightRole) return;
     const target = room.players.find((p) => p.id === data.target && p.isAlive);
     if (!target) return;
     // Mafia may change their mind; everyone else acts once
@@ -962,8 +1007,19 @@ export class MafiaRoom extends DurableObject {
       mafia.forEach((p) => this.sendToPlayer(p.id, "mafia-kill-votes", { votes }));
     }
 
-    if (this.allRolesActed(room)) this.broadcast(room.code, "night-ready", {});
-    this.finishIfReady(room);
+    if (room.settings.sequentialNight && room.nightRole) {
+      if (this.currentNightRoleDone(room)) {
+        const { round, nightRole } = room;
+        setTimeout(() => {
+          if (this.rooms.get(room.code) === room && room.phase === "night" && room.round === round && room.nightRole === nightRole && this.currentNightRoleDone(room)) {
+            this.advanceNightRole(room);
+          }
+        }, 1200);
+      }
+    } else {
+      if (this.allRolesActed(room)) this.broadcast(room.code, "night-ready", {});
+      this.finishIfReady(room);
+    }
   }
 
   finishNight(roomCode) {

@@ -50,11 +50,13 @@ class GameState {
      * @param {number} timeRemaining - seconds left
      * @param {number} [nightNumber] - current night (1, 2, 3...); Night 2 = no actions
      */
-    updatePhase(phase, timeRemaining, nightNumber) {
+    updatePhase(phase, timeRemaining, nightNumber, nightRole) {
         const phaseChanged = this.phase !== phase;
         this.phase = phase;
         this.timeRemaining = timeRemaining;
         if (nightNumber !== undefined && nightNumber !== null) this.nightNumber = nightNumber;
+        if (phase !== 'night') this.nightRole = null;
+        else if (nightRole !== undefined) this.nightRole = nightRole;
         // The server sends this every second as a timer tick: keep selections and submitted flags
         if (!phaseChanged) return;
         this.mafiaKillVotes = [];
@@ -137,6 +139,7 @@ class GameState {
         
         if (this.phase === 'night') {
             if (this.role === 'citizen') return false;
+            if (this.nightRole && this.role !== this.nightRole) return false;
             return !this.nightActionSubmitted;
         } else if (this.phase === 'day') {
             return !this.voteSubmitted;

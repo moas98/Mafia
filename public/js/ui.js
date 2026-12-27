@@ -786,12 +786,15 @@ class UIManager {
         // Players with nothing to do get an explanation instead of an empty box
         const alive = gameState.isAlive();
         const inGame = gameState.phase === 'night' || gameState.phase === 'day';
-        const sleeping = gameState.phase === 'night' && gameState.role === 'citizen' && !gameState.nightCanFinish;
+        const waitingTurn = gameState.phase === 'night' && Boolean(gameState.nightRole) && gameState.role !== gameState.nightRole;
+        const sleeping = (gameState.phase === 'night' && gameState.role === 'citizen' && !gameState.nightCanFinish) || waitingTurn;
         const idle = document.getElementById('idle-msg');
         if (idle) {
             idle.textContent = !alive
                 ? (deadChat ? t('You have been eliminated. You can keep watching and chatting.') : t('You have been eliminated. You can keep watching.'))
-                : t('The town is asleep. Wait for morning, then help find the mafia.');
+                : waitingTurn
+                    ? t('Waiting for {role}...', { role: this.roleName(gameState.nightRole) })
+                    : t('The town is asleep. Wait for morning, then help find the mafia.');
             idle.classList.toggle('hidden', !inGame || (alive && !sleeping));
         }
 

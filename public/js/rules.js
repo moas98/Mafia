@@ -20,6 +20,7 @@ export const DEFAULT_SETTINGS = {
     killRule: 'unanimous', // or 'most'
     voteRule: 'most', // or 'majority'
     mustEliminate: false,
+    sequentialNight: false,
     doctorSelf: true,
     revealRoles: true,
     hiddenVotes: false,

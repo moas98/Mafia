@@ -384,15 +384,16 @@ class App {
             uiManager.renderPlayerCards(data.players, gameState.playerId);
         });
 
-        // Phase updates (include nightNumber for Night 2 = no actions)
+        // Phase updates (include nightNumber for Night 2 = no actions, nightRole for sequential turns)
         socketClient.on('phase-update', (data) => {
             if (typeof uiManager === 'undefined') return;
             const isTick = gameState.phase === data.phase;
-            gameState.updatePhase(data.phase, data.timeRemaining, data.nightNumber);
+            const turnChanged = data.nightRole !== undefined && data.nightRole !== gameState.nightRole;
+            gameState.updatePhase(data.phase, data.timeRemaining, data.nightNumber, data.nightRole);
             uiManager.updatePhaseIndicator(data.phase, data.timeRemaining, data.nightNumber);
             if (data.round !== undefined) uiManager.updateRound(data.round);
             // Rebuilding buttons every second would swallow taps in progress
-            if (isTick) return;
+            if (isTick && !turnChanged) return;
             uiManager.updateActionPanel();
             // Refresh player cards to show updated states
             uiManager.renderPlayerCards(gameState.players, gameState.playerId);
@@ -404,7 +405,7 @@ class App {
                 console.warn('⚠️ uiManager not ready in night-phase handler');
                 return;
             }
-            gameState.updatePhase('night', data.timeRemaining);
+            gameState.updatePhase('night', data.timeRemaining, data.nightNumber, data.nightRole);
             if (data.players) {
                 gameState.updatePlayers(data.players);
             }

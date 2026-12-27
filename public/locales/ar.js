@@ -99,6 +99,9 @@ globalThis.LOCALES.ar = {
         'No limit by default. Increase to cap how many players can join.': 'بلا حد افتراضيًا. زِد الرقم لتحديد عدد من يمكنهم الانضمام.',
         'Choose a victim together each night.': 'يختارون ضحية معًا كل ليلة.',
         'Officers': 'الضباط',
+        'Roles act one by one at night': 'الأدوار تعمل واحداً تلو الآخر ليلاً',
+        'Mafia acts first, then Doctor, then Officer, instead of all at once.': 'المافيا أولاً، ثم الطبيب، ثم الضابط، بدلاً من الجميع معاً.',
+        'Waiting for {role}...': 'بانتظار {role}...',
         'Learn whether one player is mafia each night.': 'يعرفون كل ليلة إن كان أحد اللاعبين من المافيا.',
         'Doctors': 'الأطباء',
         'Protect one player from the kill each night.': 'يحمون لاعبًا واحدًا من القتل كل ليلة.',
@@ -333,6 +336,7 @@ globalThis.LOCALES.ar = {
     server: {
         // Moderator
         'Night {n}. Special roles, make your move.': 'الليلة {n}. أصحاب الأدوار الخاصة، حان دوركم.',
+        "{role}'s turn.": 'دور {role}.',
         'Day {n}.': 'اليوم {n}.',
         'Night falls.': 'حلّ الليل.',
         'Night falls. The Mafia awakens...': 'حلّ الليل. المافيا تستيقظ...',
